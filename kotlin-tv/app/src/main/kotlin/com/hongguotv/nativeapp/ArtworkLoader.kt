@@ -317,17 +317,19 @@ class ArtworkLoader(context: Context) {
     }
 
     /**
-     * Blocking, view-less decode of a small cover (disk cache first, then network). For callers
-     * already on a background thread, e.g. the home hero blur; the result is memory-cached under
-     * the same key a CENTER_CROP view of that size would use.
+     * View-less decode of a small cover from the **disk cache only** — never the network, so a
+     * caller on a background thread (the home hero blur) can't stall behind a slow download or
+     * fetch a poster twice; a miss returns null. The result is memory-cached under the same key
+     * a CENTER_CROP view of that size would use.
      */
-    internal fun decodeSmall(url: String, widthPx: Int, heightPx: Int): Bitmap? {
+    internal fun decodeCached(url: String, widthPx: Int, heightPx: Int): Bitmap? {
         if (closed || url.isBlank() || widthPx <= 0 || heightPx <= 0) return null
         val key = Key(url, widthPx, heightPx, crop = true)
         cache.get(key)?.let { return it }
+        val bytes = disk.get(url) ?: return null
         val bitmap =
             try {
-                fetch(Job(key, owner, PRIORITY_PREFETCH, 0))
+                decode(bytes, Job(key, owner, PRIORITY_PREFETCH, 0))
             } catch (_: Exception) {
                 null
             } catch (_: OutOfMemoryError) {
@@ -454,6 +456,10 @@ class ArtworkLoader(context: Context) {
                         out.toByteArray().also { disk.put(job.key.url, it) }
                     }
                 }
+        return decode(bytes, job)
+    }
+
+    private fun decode(bytes: ByteArray, job: Job): Bitmap? {
         if (job.cancelled) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)

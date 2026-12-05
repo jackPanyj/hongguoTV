@@ -295,6 +295,8 @@ class MainActivity : Activity() {
         Executors.newSingleThreadExecutor { Thread(it, "hongguotv-hero-blur").apply { priority = Thread.NORM_PRIORITY - 1 } }
     private val heroBackdrops = BlurredBackdrops(16, heroWorker, java.util.concurrent.Executor { main.post(it) })
     private var heroController: HeroFocusController? = null
+    /** Undoes the home page's full-width bleed (shell padding clip + page-column margins). */
+    private var homeBleedRestore: (() -> Unit)? = null
     private var homeFromCache = false
     private var homeUpdateCount = 0
     private var launchStarted = android.os.SystemClock.elapsedRealtime()
@@ -919,6 +921,7 @@ class MainActivity : Activity() {
         }
         heroController?.dispose()
         heroController = null
+        homeBleedRestore?.invoke()
         catalogScroll?.let { scrollPositions[catalogPageKey] = it.scrollY }
         catalogBody = null
         homeScreen = null
@@ -2182,21 +2185,34 @@ class MainActivity : Activity() {
         // while home is attached (rows keep their own inset). Both are undone when home leaves.
         val frame = body.parent as? ViewGroup
         val margins = body.layoutParams as? ViewGroup.MarginLayoutParams
+        homeBleedRestore?.invoke()
         if (frame != null && margins != null) {
             margins.setMargins(-frame.paddingLeft, -frame.paddingTop, -frame.paddingRight, -frame.paddingBottom)
             body.layoutParams = margins
             frame.clipToPadding = false
+            var restored = false
+            lateinit var restore: () -> Unit
+            restore = {
+                // Idempotent: called from releaseCatalogViews, the next renderHome or detach.
+                if (!restored) {
+                    restored = true
+                    frame.clipToPadding = true
+                    (body.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
+                        it.setMargins(0, 0, 0, 0)
+                        body.layoutParams = it
+                    }
+                }
+                if (homeBleedRestore === restore) homeBleedRestore = null
+            }
+            homeBleedRestore = restore
+            // Backup for in-place re-renders (body.removeAllViews()) that skip releaseCatalogViews.
             home.addOnAttachStateChangeListener(
                 object : View.OnAttachStateChangeListener {
                     override fun onViewAttachedToWindow(v: View) {}
 
                     override fun onViewDetachedFromWindow(v: View) {
                         v.removeOnAttachStateChangeListener(this)
-                        frame.clipToPadding = true
-                        (body.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
-                            it.setMargins(0, 0, 0, 0)
-                            body.layoutParams = it
-                        }
+                        restore()
                     }
                 }
             )
@@ -2259,7 +2275,9 @@ class MainActivity : Activity() {
         return heroBackdrops.request(
             target.series.id,
             source = {
-                val art = loader.cached(cover) ?: loader.decodeSmall(cover, width, height)
+                // Memory/disk only: a miss shows gradients now and the blur appears on the next
+                // focus move or visibility edge, once the poster's own load filled the cache.
+                val art = loader.cached(cover) ?: loader.decodeCached(cover, width, height)
                 val soft =
                     if (art != null && Build.VERSION.SDK_INT >= 26 && art.config == android.graphics.Bitmap.Config.HARDWARE)
                         art.copy(android.graphics.Bitmap.Config.ARGB_8888, false)

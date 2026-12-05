@@ -232,7 +232,7 @@ class HomeSpotlightTest {
             while (view.drawable == null && System.currentTimeMillis() < deadline) { Thread.sleep(20); advance(10) }
             assertNotNull(loader.cached(url))
             assertNull(loader.cached("https://example.invalid/other.png"))
-            val small = loader.decodeSmall(url, 15, 20)
+            val small = loader.decodeCached(url, 15, 20)
             assertNotNull("Disk-cached bytes decode without a view", small)
             assertNotEquals(Bitmap.Config.HARDWARE, small!!.config)
         } finally { loader.close() }
@@ -288,8 +288,58 @@ class HomeSpotlightTest {
             assertNotNull(field(main, "heroController"))
             MainActivity::class.java.getDeclaredMethod("releaseCatalogViews").apply { isAccessible = true }.invoke(main)
             assertNull("Leaving the page disposes the controller", field(main, "heroController"))
+            assertTrue("Leaving restores the shell's padding clip explicitly", shell.body.clipToPadding)
+            shell.body.getChildAt(0)?.let { page ->
+                val lp = page.layoutParams as ViewGroup.MarginLayoutParams
+                assertEquals(listOf(0, 0, 0, 0), listOf(lp.leftMargin, lp.topMargin, lp.rightMargin, lp.bottomMargin))
+            }
             shell.body.removeAllViews()
             assertTrue("Other pages get the shell's padding clip back", shell.body.clipToPadding)
         } finally { controller.destroy() }
+    }
+
+    /** Accepts connections and never answers: any network use would hang until a timeout. */
+    private fun stalledServer() = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+
+    @Test fun cachedDecodeNeverGoesToTheNetwork() {
+        val loader = ArtworkLoader(activity)
+        stalledServer().use { server ->
+            server.soTimeout = 1
+            try {
+                val url = "http://127.0.0.1:${server.localPort}/never.png"
+                val started = System.nanoTime()
+                assertNull(loader.decodeCached(url, 150, 214))
+                assertTrue("A miss returns at once", System.nanoTime() - started < 1_000_000_000L)
+                val connected = try { server.accept().close(); true } catch (_: java.net.SocketTimeoutException) { false }
+                assertFalse("No request was made for an uncached cover", connected)
+            } finally { loader.close() }
+        }
+    }
+
+    @Test fun aStalledOrMissingCoverDoesNotDelayTheNextHeroBlur() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val main = controller.get()
+        stalledServer().use { server ->
+            try {
+                val hero = HomeSpotlight(main, { _, _ -> }) { _, _ -> }
+                val load = MainActivity::class.java.getDeclaredMethod("loadHeroBackdrop",
+                    HomeSpotlight::class.java, HeroTarget::class.java, Function1::class.java).apply { isAccessible = true }
+                val source = Bitmap.createBitmap(30, 40, Bitmap.Config.ARGB_8888)
+                val bytes = ByteArrayOutputStream().also { source.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+                val cachedUrl = "https://example.invalid/hero-b.png"
+                ArtworkCache(File(main.applicationContext.cacheDir, "artwork-v1")).put(cachedUrl, bytes)
+                val results = linkedMapOf<String, Bitmap?>()
+                val a = HeroTarget(Series("a", "未缓存", cover = "http://127.0.0.1:${server.localPort}/slow.png"), "热门发现", null)
+                val b = HeroTarget(Series("b", "已缓存", cover = cachedUrl), "热门发现", null)
+                load.invoke(main, hero, a, { bmp: Bitmap? -> results["a"] = bmp })
+                load.invoke(main, hero, b, { bmp: Bitmap? -> results["b"] = bmp })
+                val deadline = System.currentTimeMillis() + 3_000
+                while (results.size < 2 && System.currentTimeMillis() < deadline) { Thread.sleep(10); advance(10) }
+                assertTrue("A uncached cover finishes (gradients only)", results.containsKey("a"))
+                assertNull(results["a"])
+                assertNotNull("The next blur is not stuck behind a download", results["b"])
+                assertEquals("已缓存", hero.title.text.toString())
+            } finally { controller.destroy() }
+        }
     }
 }
