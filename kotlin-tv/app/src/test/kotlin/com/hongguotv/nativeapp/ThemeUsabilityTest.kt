@@ -107,6 +107,41 @@ class ThemeUsabilityTest {
         }
     }
 
+    @Test fun onlyTwoAppleThemesRemain() {
+        assertEquals(listOf("dark", "light"), TvStyle.themes.map { it.id })
+        assertEquals(listOf("深色", "浅色"), TvStyle.themes.map { it.label })
+        val dark = TvStyle.themes.first()
+        assertEquals(Color.BLACK, dark.background)
+        assertEquals(Color.parseColor("#F5F5F7"), dark.text)
+        assertEquals(Color.parseColor("#FF5A4E"), dark.accent)
+        assertEquals(Color.parseColor("#30D158"), dark.positive)
+        assertEquals(Color.WHITE, dark.focus)
+    }
+
+    @Test fun everyThemeKeepsReadableContrast() {
+        TvStyle.themes.forEach {
+            assertTrue(it.label, TvStyle.contrast(it.text, it.background) >= 4.5)
+            assertTrue(it.label, TvStyle.contrast(it.onFocus, it.focus) >= 4.5)
+            assertTrue(it.label, TvStyle.contrast(it.muted, it.background) >= 4.5)
+        }
+    }
+
+    @Test fun legacySandThemeFallsBackToDark() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        try {
+            listOf("sand", "forest", "ocean").forEach { legacy ->
+                activity.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+                    .edit().putString("theme", legacy).commit()
+                TvStyle.load(activity)
+                assertEquals(legacy, "dark", TvStyle.current.id)
+            }
+        } finally {
+            TvStyle.select(activity, TvStyle.themes.first())
+            controller.pause().stop().destroy()
+        }
+    }
+
     private fun views(view: View): Sequence<View> = sequence {
         yield(view)
         if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(views(view.getChildAt(index)))

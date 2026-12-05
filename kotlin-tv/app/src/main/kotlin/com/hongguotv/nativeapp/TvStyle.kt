@@ -12,17 +12,29 @@ object TvStyle {
     data class Palette(
         val id: String, val label: String, val background: Int, val surface: Int,
         val raised: Int, val accent: Int, val text: Int, val muted: Int, val outline: Int,
+        val tertiary: Int, val focus: Int, val onFocus: Int, val separator: Int, val positive: Int,
     )
-    private fun palette(id: String, label: String, vararg colors: String) =
-        colors.map { Color.parseColor(it) }.let {
-            Palette(id, label, it[0], it[1], it[2], it[3], it[4], it[5], it[6])
-        }
+    private fun rgba(hex: Int, alpha: Double) =
+        Color.argb(Math.round(alpha * 255).toInt(), hex shr 16 and 0xFF, hex shr 8 and 0xFF, hex and 0xFF)
     val themes = listOf(
-        palette("dark", "经典黑", "#111317", "#1D2026", "#2B2F36", "#FF705F", "#F3F4F6", "#A4ACB9", "#40454E"),
-        palette("light", "纯净白", "#F3F5F8", "#FFFFFF", "#E1E7F0", "#B83226", "#172033", "#526078", "#BCC6D5"),
-        palette("sand", "暖米色", "#F4EFE5", "#FFFBF2", "#E8DDC9", "#984020", "#332A20", "#6D604E", "#C7B89D"),
-        palette("forest", "森林绿", "#101E1A", "#192D26", "#2A4539", "#88D5A7", "#EFF8F1", "#AAC1B2", "#4B6858"),
-        palette("ocean", "深海蓝", "#101B2D", "#192B43", "#2A405E", "#87C7FF", "#F0F6FF", "#ADBDD3", "#49617F"),
+        Palette(
+            "dark", "深色",
+            background = Color.BLACK, surface = rgba(0xFFFFFF, .07), raised = rgba(0xFFFFFF, .12),
+            accent = Color.parseColor("#FF5A4E"), text = Color.parseColor("#F5F5F7"),
+            muted = rgba(0xEBEBF5, .62), outline = rgba(0x545458, .45),
+            tertiary = rgba(0xEBEBF5, .36), focus = Color.WHITE, onFocus = Color.BLACK,
+            separator = rgba(0x545458, .45), positive = Color.parseColor("#30D158"),
+        ),
+        // Secondary text is #3C3C43 at 85%: iOS's 60% only reaches about 3:1 on #F2F2F7.
+        Palette(
+            "light", "浅色",
+            background = Color.parseColor("#F2F2F7"), surface = Color.WHITE,
+            raised = Color.parseColor("#E5E5EA"), accent = Color.parseColor("#D32F24"),
+            text = Color.parseColor("#1C1C1E"), muted = rgba(0x3C3C43, .85),
+            outline = rgba(0x3C3C43, .29), tertiary = rgba(0x3C3C43, .55),
+            focus = Color.parseColor("#1C1C1E"), onFocus = Color.WHITE,
+            separator = rgba(0x3C3C43, .29), positive = Color.parseColor("#34C759"),
+        ),
     )
     var current: Palette = themes.first()
         private set
@@ -41,6 +53,29 @@ object TvStyle {
     val text get() = current.text
     val muted get() = current.muted
     val outline get() = current.outline
+    val tertiary get() = current.tertiary
+    val focus get() = current.focus
+    val onFocus get() = current.onFocus
+    val separator get() = current.separator
+    val positive get() = current.positive
+
+    /** WCAG contrast ratio; a translucent [a] is composited over the theme background first. */
+    internal fun contrast(a: Int, b: Int): Double {
+        val bg = current.background
+        fun flat(c: Int, under: Int): Int {
+            val k = Color.alpha(c) / 255.0
+            fun mix(f: Int, u: Int) = Math.round(f * k + u * (1 - k)).toInt()
+            return Color.rgb(mix(Color.red(c), Color.red(under)),
+                mix(Color.green(c), Color.green(under)), mix(Color.blue(c), Color.blue(under)))
+        }
+        fun lum(c: Int): Double {
+            fun ch(v: Int): Double { val s = v / 255.0; return if (s <= .03928) s / 12.92 else Math.pow((s + .055) / 1.055, 2.4) }
+            return .2126 * ch(Color.red(c)) + .7152 * ch(Color.green(c)) + .0722 * ch(Color.blue(c))
+        }
+        val back = flat(b, bg)
+        val la = lum(flat(a, back)); val lb = lum(back)
+        return (maxOf(la, lb) + .05) / (minOf(la, lb) + .05)
+    }
     const val POSTER_ASPECT = .7f
 
     fun shape(context: Context, color: Int, border: Int = Color.TRANSPARENT, radius: Int = 10) =
