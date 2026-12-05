@@ -15,7 +15,12 @@ internal interface HandlesHorizontalKeys
 /** Fixed navigation rail. Content geometry never changes when the rail gains focus. */
 internal class CatalogShell(context: Context, private val phone: (View) -> Unit = {}, private val navigate: (Int) -> Unit) : LinearLayout(context) {
     val body = LinearLayout(context).apply { orientation = VERTICAL }
-    private val rail = LinearLayout(context).apply { orientation = VERTICAL }
+    private val rail = LinearLayout(context).apply {
+        orientation = VERTICAL
+        // Focused items scale 1.04x; never clip them at the rail edge.
+        clipChildren = false
+        clipToPadding = false
+    }
     private val destinations = listOf(0 to "首页", 8 to "随心看", 1 to "找剧", 7 to "搜索", 2 to "排行榜", 3 to "我的", 9 to "扫码", 6 to "设置")
     private val buttons = mutableListOf<TextView>()
     private var remembered: View? = null
@@ -31,14 +36,16 @@ internal class CatalogShell(context: Context, private val phone: (View) -> Unit 
         val compact = resources.configuration.screenHeightDp < 480
         orientation = HORIZONTAL
         setBackgroundColor(TvStyle.background)
-        rail.setPadding(dp(12), dp(if (compact) 12 else 20), dp(12), dp(if (compact) 12 else 16))
-        rail.setBackgroundColor(TvStyle.background)
+        clipChildren = false
+        clipToPadding = false
+        rail.setPadding(dp(12), dp(if (compact) 8 else 20), dp(12), dp(if (compact) 8 else 16))
+        rail.background = railBackground()
         rail.addView(ImageView(context).apply {
             setImageResource(R.drawable.brand_mark)
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "hongguoTV"
             isFocusable = false
-        }, LayoutParams(-1, dp(if (compact) 40 else 56)).apply { bottomMargin = dp(if (compact) 12 else 24) })
+        }, LayoutParams(-1, dp(if (compact) 28 else 56)).apply { bottomMargin = dp(if (compact) 4 else 24) })
         destinations.forEach { (index, label) ->
             if (index == 9) rail.addView(Space(context), LayoutParams(1, 0, 1f))
             val button = TextView(context).apply {
@@ -50,31 +57,46 @@ internal class CatalogShell(context: Context, private val phone: (View) -> Unit 
                 isFocusable = true
                 isClickable = true
                 gravity = android.view.Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(if (compact) 6 else 10), dp(8), dp(if (compact) 6 else 10))
+                setPadding(dp(12), 0, dp(8), 0)
                 compoundDrawablePadding = dp(9)
                 setCompoundDrawablesWithIntrinsicBounds(TvGlyph(index, dp(18), TvStyle.muted), null, null, null)
                 isSelected = index == selectedDestination
                 fun paint() {
                     paintNavigation(this)
                 }
-                setOnFocusChangeListener { _, _ -> paint() }
+                TvFocus.apply(this, FocusKind.RAIL) { paint() }
                 setOnClickListener { if (index == 9) phone(this) else if (index != selectedDestination) navigate(index) else restoreContent() }
                 paint()
             }
             buttons += button
-            rail.addView(button, LayoutParams(-1, dp(if (compact) 28 else 38)).apply { bottomMargin = dp(if (compact) 2 else 6) })
+            rail.addView(button, LayoutParams(-1, dp(36)).apply { bottomMargin = dp(if (compact) 2 else 6) })
         }
         addView(rail, LayoutParams(dp(112), -1))
         body.setPadding(dp(24), dp(18), dp(24), dp(16))
         addView(body, LayoutParams(0, -1, 1f))
     }
 
+    /** Slightly lifted vertical gradient with a 1px separator on the right edge. */
+    private fun railBackground(): android.graphics.drawable.Drawable {
+        val dark = TvStyle.current.id == "dark"
+        val top = if (dark) Color.parseColor("#141416") else Color.parseColor("#FFFFFF")
+        val bottom = if (dark) Color.parseColor("#0A0A0B") else Color.parseColor("#F7F7FA")
+        val gradient = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom))
+        val line = android.graphics.drawable.ColorDrawable(TvStyle.separator)
+        return android.graphics.drawable.LayerDrawable(arrayOf(gradient, line)).apply {
+            setLayerInset(1, dp(112) - maxOf(1, dp(1)), 0, 0, 0)
+        }
+    }
+
     private fun paintNavigation(button: TextView) {
         val focused = button.hasFocus()
-        val ink = if (focused) TvStyle.background else if (button.isSelected) TvStyle.accent else TvStyle.muted
-        button.background = TvStyle.shape(context,
-            if (focused) TvStyle.text else if (button.isSelected) TvStyle.raised else Color.TRANSPARENT,
-            radius = 12)
+        val ink = if (focused) TvStyle.onFocus else if (button.isSelected) TvStyle.text else TvStyle.muted
+        button.background = when {
+            focused -> TvStyle.card(context, focused = true, selected = false, kind = FocusKind.RAIL)
+            button.isSelected -> TvStyle.card(context, focused = false, selected = true, kind = FocusKind.RAIL)
+            else -> TvStyle.pill(context, Color.TRANSPARENT)
+        }
         button.setTextColor(ink)
         button.typeface = if (button.isSelected || focused) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
         (button.compoundDrawables[0] as? TvGlyph)?.let { it.ink = ink; it.invalidateSelf() }

@@ -100,8 +100,33 @@ class CatalogShellTest {
             assertEquals(ids, shell.navigation.map { it.id })
             assertTrue(tab.hasFocus())
             assertTrue(tab.isSelected)
-            assertEquals(TvStyle.background, tab.currentTextColor)
+            assertEquals(TvStyle.onFocus, tab.currentTextColor)
             assertFalse(shell.navigation[0].isSelected)
+        } finally { activity.pause().stop().destroy() }
+    }
+
+    private fun fillOf(view: android.view.View): Int {
+        val paint = android.graphics.drawable.GradientDrawable::class.java.getDeclaredField("mFillPaint")
+            .apply { isAccessible = true }.get(view.background) as android.graphics.Paint
+        return paint.color
+    }
+
+    @Test fun railItemsArePillsThatScaleWithoutClipping() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup()
+        val shell = CatalogShell(activity.get()) {}
+        try {
+            activity.get().setContentView(shell)
+            shell.select(2)
+            val first = shell.navigation[0]
+            val rail = first.parent as android.view.ViewGroup
+            assertFalse(rail.clipChildren)
+            assertFalse(rail.clipToPadding)
+            assertFalse((rail.parent as android.view.ViewGroup).clipChildren)
+            val h = (36 * activity.get().resources.displayMetrics.density).toInt()
+            shell.navigation.distinct().forEach { assertEquals(h, it.layoutParams.height) }
+            assertEquals(0x1FFFFFFF, fillOf(shell.navigation[2]))
+            assertEquals(0, fillOf(shell.navigation[1]))
+            assertEquals(0, fillOf(shell.navigation[0]))
         } finally { activity.pause().stop().destroy() }
     }
 }
