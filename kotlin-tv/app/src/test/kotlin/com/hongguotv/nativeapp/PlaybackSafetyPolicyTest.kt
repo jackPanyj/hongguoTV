@@ -17,6 +17,14 @@ class PlaybackSafetyPolicyTest {
         assertTrue(projector.accepts(VideoTracks.Track("hvc1", 1280, 720)))
     }
 
+    @Test fun slightlyWider720pSourcesStayPlayable() {
+        // 《贴地武夫》第 9 集的 720 档是 1282x720，其余集 1254x720；差两像素不该判整集不可播。
+        assertTrue(projector.accepts(Rendition(720, "bytevc1", 1282, 720, "video", null)))
+        assertTrue(projector.accepts(VideoTracks.Track("hvc1", 1282, 720)))
+        assertTrue(projector.accepts(VideoTracks.Track("hvc1", 720, 1366)))
+        assertFalse(projector.accepts(VideoTracks.Track("hvc1", 1440, 720)))
+    }
+
     @Test fun metadataCannotDisguiseLargerOrUnknownCodedDimensions() {
         assertFalse(projector.accepts(Rendition(720, "h265", 1080, 1920, "video", null)))
         assertFalse(projector.accepts(VideoTracks.Track("hvc1", 3840, 480)))
