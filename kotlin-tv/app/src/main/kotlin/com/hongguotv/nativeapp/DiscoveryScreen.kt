@@ -195,15 +195,9 @@ internal class DiscoveryScreen(
             isClickable = true
             setPadding(dp(8), dp(5), dp(8), dp(5))
             minHeight = dp(30)
-            fun paint() {
-                val selected = chosen()
-                isSelected = selected
-                setTextColor(if (selected) TvStyle.accent else TvStyle.text)
-                background = TvStyle.card(context, hasFocus(), selected)
-            }
-            setOnFocusChangeListener { _, _ -> paint() }
+            // Capsule chip: the current filter is raised with body text, never accent (spec 5.1).
+            focusText(this, FocusKind.BUTTON, selected = { chosen().also { isSelected = it } })
             setOnClickListener { action() }
-            paint()
         }
 
     private fun toggleFocus() {
@@ -247,7 +241,11 @@ internal class DiscoveryScreen(
                     },
                     LayoutParams(dp(40), -2),
                 )
-            val choices = LinearLayout(context)
+            // Room for a chip's 1.06 focus scale inside the strip.
+            val choices = LinearLayout(context).apply {
+                clipToPadding = false
+                setPadding(dp(3), dp(2), dp(3), dp(2))
+            }
             val all = DiscoveryFilter("", "全部")
             val options = listOf(all) + group.options
             val budget = (resources.displayMetrics.widthPixels - dp(320)).coerceAtLeast(dp(180))

@@ -49,7 +49,7 @@ internal class ContinuousCatalogView(
     var onGridFocus: ((Boolean) -> Unit)? = null
     private val fullTitle = TextView(context).apply {
         textSize = 16f
-        setTextColor(Color.WHITE)
+        setTextColor(TvStyle.text)
         includeFontPadding = false
         setPadding(dp(6), dp(2), dp(6), dp(4))
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -63,7 +63,8 @@ internal class ContinuousCatalogView(
             verticalSpacing = dp(10)
             isVerticalScrollBarEnabled = false
             clipToPadding = false
-            setPadding(dp(3), dp(3), dp(3), dp(3))
+            // Room for the selected card's focus scale (posters 1.08) at the grid edges.
+            setPadding(dp(8), dp(10), dp(8), dp(10))
             selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
             descendantFocusability = FOCUS_BLOCK_DESCENDANTS
             nextFocusUpId = upper.id
@@ -103,11 +104,7 @@ internal class ContinuousCatalogView(
                     isClickable = false
                     isLongClickable = false
                     if (this is ViewGroup) descendantFocusability = FOCUS_BLOCK_DESCENDANTS
-                    background =
-                        TvStyle.card(
-                            context,
-                            grid.hasFocus() && grid.selectedItemPosition == position,
-                        )
+                    paintCard(this, grid.hasFocus() && grid.selectedItemPosition == position, false)
                 }
             }
         }
@@ -226,17 +223,30 @@ internal class ContinuousCatalogView(
             isFocusable = true
             isClickable = true
             setPadding(dp(14), dp(6), dp(14), dp(6))
-            background = TvStyle.card(context, false)
-            setOnFocusChangeListener { _, focus -> background = TvStyle.card(context, focus) }
+            focusText(this, FocusKind.BUTTON)
             setOnClickListener { click() }
         }
 
+    /**
+     * Grid cards never own focus (the GridView does), so the selected card is styled here:
+     * [CatalogCard]s paint themselves and scale by their kind; only a state change animates,
+     * recycled views snap straight to their state.
+     */
+    private fun paintCard(view: View, focused: Boolean, animate: Boolean) {
+        val card = view as? CatalogCard
+        if (card == null) {
+            view.background = TvStyle.card(context, focused, false, FocusKind.ROW)
+            return
+        }
+        if (animate && card.shownFocus == focused) return
+        card.shownFocus = focused
+        card.paintFocus(focused)
+        if (animate) TvFocus.animate(view, card.focusKind, focused) else TvFocus.snap(view, card.focusKind, focused)
+    }
+
     private fun paintFocus() {
-        for (i in 0 until grid.childCount) grid.getChildAt(i).background =
-            TvStyle.card(
-                context,
-                grid.hasFocus() && grid.firstVisiblePosition + i == grid.selectedItemPosition,
-            )
+        for (i in 0 until grid.childCount) paintCard(grid.getChildAt(i),
+            grid.hasFocus() && grid.firstVisiblePosition + i == grid.selectedItemPosition, true)
     }
 
     private fun paintStatus() {
@@ -380,7 +390,24 @@ internal class ContinuousCatalogView(
     }
 }
 
-internal class CatalogPosterCard(context: Context) : LinearLayout(context) {
+/** A card inside [ContinuousCatalogView]'s grid; the grid tells it when it is the selection. */
+internal interface CatalogCard {
+    val focusKind: FocusKind
+    /** Last painted state, so repeated selection callbacks do not restart the scale animation. */
+    var shownFocus: Boolean?
+    fun paintFocus(focused: Boolean)
+}
+
+/** Poster card: keeps its artwork on focus (2dp ring over the poster, no white fill). */
+internal class CatalogPosterCard(context: Context) : LinearLayout(context), CatalogCard {
+    override val focusKind = FocusKind.POSTER
+    override var shownFocus: Boolean? = null
+    private var ring: android.graphics.drawable.Drawable? = null
+    override fun paintFocus(focused: Boolean) {
+        poster.foreground =
+            if (focused) ring ?: TvStyle.card(context, true, kind = FocusKind.POSTER).also { ring = it } else null
+    }
+
     val image =
         ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
@@ -422,6 +449,10 @@ internal class CatalogPosterCard(context: Context) : LinearLayout(context) {
             ((resources.displayMetrics.widthPixels * .9f - 14 * density * 5) / 6 - 8 * density)
                 .coerceAtLeast(1f)
         val defaultHeight = (defaultWidth / TvStyle.POSTER_ASPECT).roundToInt()
+        // 12dp poster card at rest; the rounded artwork clips to the cached surface shape.
+        background = TvStyle.card(context, false, kind = FocusKind.POSTER)
+        poster.background = TvStyle.card(context, false, kind = FocusKind.POSTER)
+        poster.clipToOutline = true
         poster.addView(image, FrameLayout.LayoutParams(-1, -1))
         addView(poster, LayoutParams(-1, defaultHeight))
         // Keep the original cover free of app labels.
@@ -461,8 +492,17 @@ internal class CatalogPosterCard(context: Context) : LinearLayout(context) {
 }
 
 /** Landscape search rows keep the title readable without oversized posters. */
-internal class SearchResultCard(context: Context) : LinearLayout(context) {
+internal class SearchResultCard(context: Context) : LinearLayout(context), CatalogCard {
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
+    override val focusKind = FocusKind.ROW
+    override var shownFocus: Boolean? = null
+
+    /** 12dp row card: focus fill with onFocus title and onFocus-55% badge. */
+    override fun paintFocus(focused: Boolean) {
+        background = TvStyle.card(context, focused, false, FocusKind.ROW)
+        title.setTextColor(if (focused) TvStyle.onFocus else TvStyle.text)
+        badge.setTextColor(if (focused) settingsValueColor(true) else TvStyle.muted)
+    }
     val image = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val title = TextView(context).apply {
         textSize = 18f

@@ -135,7 +135,12 @@ class TvTools(private val activity: Activity) {
             isVerticalScrollBarEnabled = false
             isFillViewport = false
         }
-        val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        // 4dp side room for the focused row's 1.02 scale; the scroller still clips at its edges.
+        val list = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            clipToPadding = false
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+        }
         scroll.addView(list)
         content.addView(scroll)
         val choices = mutableListOf<View>()
@@ -149,7 +154,8 @@ class TvTools(private val activity: Activity) {
                 isFocusableInTouchMode = focusInTouchMode
                 isClickable = true
                 minimumHeight = dp(48)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
+                // Capsule ends curve in by half the height: a little more side room than 12dp rows.
+                setPadding(dp(18), dp(10), dp(16), dp(10))
                 contentDescription = value + if (checked) "，当前已选" else ""
             }
             val name = label(value, 16f).apply { setPadding(0, 0, dp(8), 0) }
@@ -168,13 +174,16 @@ class TvTools(private val activity: Activity) {
             }
             row.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(marker, LinearLayout.LayoutParams(dp(26), -2))
+            // Capsule rows (spec 5.6); rows carrying a 54x72 cover keep the 12dp card instead.
+            val shape = if (row.childCount > 2) FocusKind.ROW else FocusKind.BUTTON
             fun paint(focused: Boolean) {
-                row.background = TvVisual.row(activity, focused, checked)
-                name.setTextColor(TvVisual.primary)
-                marker.setTextColor(TvVisual.accent)
+                row.background = TvStyle.card(activity, focused, checked, shape)
+                name.setTextColor(if (focused) TvStyle.onFocus else TvStyle.text)
+                // The accent check stays on the focus capsule too (glyph, >= 3:1 on both themes).
+                marker.setTextColor(TvStyle.accent)
             }
             paint(false)
-            row.setOnFocusChangeListener { _, focused -> paint(focused) }
+            TvFocus.apply(row, FocusKind.ROW, shape) { focused -> paint(focused) }
             row.setOnClickListener { next.dismiss(); action() }
             list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
             choices += row
@@ -243,12 +252,8 @@ class TvTools(private val activity: Activity) {
                         ellipsize = android.text.TextUtils.TruncateAt.END
                         setPadding(dp(10), dp(10), dp(10), dp(10))
                         contentDescription = value
-                        fun paint(focused: Boolean) {
-                            setTextColor(if (index == selected) TvStyle.accent else TvStyle.text)
-                            background = TvStyle.card(activity, focused, index == selected)
-                        }
-                        paint(false)
-                        setOnFocusChangeListener { _, focused -> paint(focused) }
+                        if (index == selected) setTypeface(null, android.graphics.Typeface.BOLD)
+                        focusText(this, FocusKind.BUTTON, selected = { index == selected })
                         setOnClickListener {
                             next.dismiss()
                             onChoice(index)
@@ -323,13 +328,10 @@ class TvTools(private val activity: Activity) {
                         Button(activity).apply {
                             id = View.generateViewId()
                             text = key
-                            setTextColor(TvStyle.text)
                             minHeight = dp(42)
-                            backgroundTintList =
-                                android.content.res.ColorStateList(
-                                    arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
-                                    intArrayOf(TvStyle.raised, TvStyle.surface),
-                                )
+                            // Keypad keys are 12dp blocks (like the search keyboard), BUTTON scale.
+                            stateListAnimator = null
+                            focusText(this, FocusKind.BUTTON, FocusKind.ROW)
                             setOnClickListener {
                                 when (key) {
                                     "清空" -> {
@@ -343,7 +345,8 @@ class TvTools(private val activity: Activity) {
                             }
                         }
                     buttons += button
-                    row.addView(button, LinearLayout.LayoutParams(0, -2, 1f))
+                    // The flat key background has no built-in inset, so the gaps come from margins.
+                    row.addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
                 }
                 content.addView(row)
             }

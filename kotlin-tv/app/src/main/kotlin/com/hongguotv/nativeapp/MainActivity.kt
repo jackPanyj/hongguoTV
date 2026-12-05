@@ -651,16 +651,14 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-    private fun focusStyle(view: View, selected: Boolean = false) {
+    /** Capsule text button: focus fill + onFocus text; [selected] (current tab) = raised + body text. */
+    private fun focusStyle(view: TextView, selected: Boolean = false) {
         view.id = View.generateViewId()
         view.isSelected = selected
         view.isFocusable = true
         view.isFocusableInTouchMode = true
-        fun paint(focused: Boolean) {
-            view.background = TvStyle.card(this, focused, selected)
-        }
-        paint(false)
-        view.setOnFocusChangeListener { _, focused -> paint(focused) }
+        if (selected) view.setTypeface(null, Typeface.BOLD)
+        focusText(view, FocusKind.BUTTON, selected = { selected })
     }
 
     // 统一创建可点击的文字按钮；将界面样式、焦点效果与业务回调连接起来。
@@ -669,7 +667,6 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(10), dp(14), dp(10))
             minHeight = dp(42)
-            if (selected) setTextColor(accent)
             focusStyle(this, selected)
             setOnClickListener { onClick() }
         }
@@ -1583,7 +1580,12 @@ class MainActivity : Activity() {
                 clipToPadding = false
             }
         catalogScroll = scroll
-        val list = column()
+        // Poster cards scale 1.08 on focus: unclipped rows plus padding keep the edges visible.
+        val list = column().apply {
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(6), dp(10), dp(6), dp(10))
+        }
         scroll.addView(list)
         body.addView(scroll, lp(-1, 0).apply { weight = 1f })
         var restoringScroll = true
@@ -1642,19 +1644,29 @@ class MainActivity : Activity() {
         val count = 5
         val gap = dp(14)
         val width =
-            ((resources.displayMetrics.widthPixels - dp(160) - gap * (count - 1)) / count).toInt()
+            ((resources.displayMetrics.widthPixels - dp(172) - gap * (count - 1)) / count).toInt()
         displayed.chunked(count).forEach { items ->
             val line = row()
             line.gravity = Gravity.TOP
+            line.clipChildren = false
+            line.clipToPadding = false
             items.forEachIndexed { columnIndex, item ->
                 val card = column()
                 card.setPadding(dp(4), dp(4), dp(4), dp(6))
-                focusStyle(card)
+                // Poster card (spec 5.1): 12dp surface at rest; focus keeps the artwork and adds
+                // the 2dp ring over it (no white fill), so the light captions stay readable.
+                card.id = View.generateViewId()
+                card.isFocusable = true
+                card.isFocusableInTouchMode = true
+                card.background = TvStyle.card(this, false, kind = FocusKind.POSTER)
                 card.contentDescription = item.title
                 card.tag = item.id
                 catalogCards[item.id] = card
                 val position = if (tab == 2) ranking?.positions?.get(item.id) else null
-                val artwork = FrameLayout(this)
+                val artwork = FrameLayout(this).apply {
+                    background = TvStyle.card(this@MainActivity, false, kind = FocusKind.POSTER)
+                    clipToOutline = true
+                }
                 card.addView(
                     artwork,
                     lp(-1, ((width - dp(8)) / TvStyle.POSTER_ASPECT).roundToInt()),
@@ -1756,8 +1768,12 @@ class MainActivity : Activity() {
                         true
                     } else false
                 }
-                card.setOnFocusChangeListener { _, focused ->
-                    card.background = TvStyle.card(this, focused)
+                var ring: android.graphics.drawable.Drawable? = null
+                TvFocus.apply(card, FocusKind.POSTER) { focused ->
+                    // Built once per card from the cached ConstantState, reused on later focus.
+                    artwork.foreground =
+                        if (focused) ring ?: TvStyle.card(this, true, kind = FocusKind.POSTER).also { ring = it }
+                        else null
                     if (focused) {
                         catalogFocus = item.id
                         loadCover(image, item.cover)
@@ -2613,6 +2629,7 @@ class MainActivity : Activity() {
             TvFocus.apply(view, FocusKind.ROW) { focused ->
                 if (!focused) view.background = null
                 name.setTextColor(if (focused) TvStyle.onFocus else white)
+                control.rowFocused = focused
             }
             fun describe() { view.contentDescription = "$label，${if (control.isChecked) "开启" else "关闭"}，按确定切换" }
             describe()
@@ -3412,7 +3429,8 @@ class MainActivity : Activity() {
             view.post { if (playerView === view) applyVideoRotation() }
             persistentBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                 max = 1000
-                progressTintList = android.content.res.ColorStateList.valueOf(accent)
+                // Round caps (spec 5.6); fixed over-video colors.
+                progressDrawable = TvVisual.roundProgress(this@MainActivity)
                 isFocusable = false
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 visibility = View.GONE
@@ -3472,8 +3490,8 @@ class MainActivity : Activity() {
             progressBar =
                 ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                     max = 1000
-                    progressTintList = android.content.res.ColorStateList.valueOf(accent)
-                    progressBackgroundTintList = android.content.res.ColorStateList.valueOf(surface)
+                    // Round caps (spec 5.6): capsule track and fill, fixed over-video colors.
+                    progressDrawable = TvVisual.roundProgress(this@MainActivity)
                 }
             hud.addView(progressBar, lp(-1, dp(4)))
             touchSeekBar = buildTouchSeekBar().also { hud.addView(it, lp(-1, dp(48))) }
@@ -5229,6 +5247,9 @@ class MainActivity : Activity() {
                 rows += it
             }
         } else primary
+        // Icon capsules scale 1.06 on focus; let them draw past their row (no layout change).
+        controls.clipChildren = false
+        rows.forEach { it.clipChildren = false; it.clipToPadding = false }
         fun item(row: LinearLayout, title: String, key: String, action: () -> Unit): TextView =
             PlaybackIconButton(this, key).apply {
                 text = title

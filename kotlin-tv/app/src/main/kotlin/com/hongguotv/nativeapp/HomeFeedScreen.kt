@@ -93,6 +93,7 @@ internal class HomeFeedScreen(
     private var healAttempts = 0
     private val stage = object : FrameLayout(activity), HandlesHorizontalKeys {}
     private val hero = FrameLayout(activity)
+    private var heroRing: android.graphics.drawable.Drawable? = null
     private val poster = ImageView(activity).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setBackgroundColor(Color.BLACK) }
     private var slideDirection = 1
     private val positionLabel = label("正在发现好剧", 12f, TvStyle.muted)
@@ -130,7 +131,11 @@ internal class HomeFeedScreen(
     private val status = label("正在准备热门作品…", 15f)
     private val tag = label("热门发现", 12f, TvVisual.accent)
     private val info = LinearLayout(activity).apply { orientation = VERTICAL; gravity = Gravity.CENTER_VERTICAL }
-    private val actions = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+    private val actions = LinearLayout(activity).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        clipChildren = false
+        clipToPadding = false
+    }
     private val buttons = mutableListOf<TextView>()
     private val watchButton: TextView
     private lateinit var favoriteButton: TextView
@@ -164,14 +169,14 @@ internal class HomeFeedScreen(
             }
             minHeight = dp(44)
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = TvStyle.card(activity, false)
-            setOnFocusChangeListener { _, _ -> paintButton(this) }
+            paintButton(this)
+            TvFocus.apply(this, FocusKind.BUTTON) { paintButton(this) }
             setOnClickListener { action() }
         }
 
+    /** Capsule: focus fill + onFocus text; the current category is raised with bold body text. */
     private fun paintButton(button: TextView) {
-        button.background = TvStyle.card(activity, button.hasFocus(), button.isSelected)
-        button.setTextColor(if (button.isSelected) TvVisual.accent else TvStyle.text)
+        paintFocusText(button, button.isFocused, button.isSelected)
         button.setTypeface(null, if (button.isSelected) Typeface.BOLD else Typeface.NORMAL)
     }
 
@@ -179,7 +184,8 @@ internal class HomeFeedScreen(
     init {
         orientation = VERTICAL
         stage.id = View.generateViewId()
-        val types = LinearLayout(activity)
+        // Room for the first capsule's 1.06 focus scale at the left edge.
+        val types = LinearLayout(activity).apply { clipToPadding = false; setPadding(dp(5), 0, 0, 0) }
         recommendButton =
             button("推荐") {
                 if (!state.recommendation) {
@@ -223,7 +229,13 @@ internal class HomeFeedScreen(
         hero.clipToOutline = true
         hero.elevation = 0f
         hero.setPadding(dp(2), dp(2), dp(2), dp(2))
-        val body = LinearLayout(activity).apply { orientation = VERTICAL; setPadding(dp(8), dp(4), dp(8), dp(4)) }
+        val body = LinearLayout(activity).apply {
+            orientation = VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            // The action capsules scale 1.06 into this padding; the hero's outline still clips.
+            clipChildren = false
+            clipToPadding = false
+        }
         hero.addView(body, FrameLayout.LayoutParams(-1, -1))
         tag.setPadding(0, dp(5), 0, dp(8))
         tag.background = null
@@ -318,8 +330,10 @@ internal class HomeFeedScreen(
                     else if (state.category == DramaCategory.COMIC) comicButton else realButton)
                     .id
         }
+        // The video panel keeps its picture and text: focus is a 2dp ring over it (POSTER ring),
+        // not a white fill, and it does not scale (a full-height player would overlap the page).
         stage.setOnFocusChangeListener { _, focused ->
-            hero.background = TvStyle.card(activity, focused)
+            hero.foreground = if (focused) heroRing ?: TvStyle.card(activity, true, kind = FocusKind.POSTER).also { heroRing = it } else null
         }
         stage.setOnClickListener { toggle() }
         hero.setOnClickListener { toggle() }

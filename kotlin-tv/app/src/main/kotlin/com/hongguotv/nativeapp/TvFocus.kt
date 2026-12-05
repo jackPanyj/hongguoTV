@@ -18,17 +18,33 @@ internal object TvFocus {
     /**
      * Installs the focus listener. [onChange] runs after the animation is started so callers
      * keep their own side effects (text colors, spotlight updates) without owning a listener.
-     * Non-poster kinds also swap their background to the matching [TvStyle.card] state.
+     * Non-poster kinds also swap their background to the matching [TvStyle.card] state; [shape]
+     * picks that card's outline when it differs from the scale kind (keyboard keys: BUTTON scale
+     * on a 12dp ROW block; picker rows: ROW scale on a BUTTON capsule).
      */
-    fun apply(view: View, kind: FocusKind, onChange: ((Boolean) -> Unit)? = null) {
+    fun apply(view: View, kind: FocusKind, shape: FocusKind = kind, onChange: ((Boolean) -> Unit)? = null) {
         view.onFocusChangeListener = View.OnFocusChangeListener { v, focused ->
-            val scale = if (focused) kind.scale else 1f
-            val lift = if (focused) LIFT_DP * v.resources.displayMetrics.density else 0f
-            v.animate().cancel()
-            v.animate().scaleX(scale).scaleY(scale).translationZ(lift)
-                .setDuration(DURATION_MS).setInterpolator(interpolator).start()
-            if (kind != FocusKind.POSTER) v.background = TvStyle.card(v.context, focused, false, kind)
+            animate(v, kind, focused)
+            if (shape != FocusKind.POSTER) v.background = TvStyle.card(v.context, focused, false, shape)
             onChange?.invoke(focused)
         }
+    }
+
+    /** Starts the 120ms scale/lift animation; also used by adapter views whose cards never own focus. */
+    fun animate(v: View, kind: FocusKind, focused: Boolean) {
+        val scale = if (focused) kind.scale else 1f
+        val lift = if (focused) LIFT_DP * v.resources.displayMetrics.density else 0f
+        v.animate().cancel()
+        v.animate().scaleX(scale).scaleY(scale).translationZ(lift)
+            .setDuration(DURATION_MS).setInterpolator(interpolator).start()
+    }
+
+    /** Jumps straight to the focused/unfocused scale (recycled adapter views must not animate). */
+    fun snap(v: View, kind: FocusKind, focused: Boolean) {
+        v.animate().cancel()
+        val scale = if (focused) kind.scale else 1f
+        v.scaleX = scale
+        v.scaleY = scale
+        v.translationZ = if (focused) LIFT_DP * v.resources.displayMetrics.density else 0f
     }
 }

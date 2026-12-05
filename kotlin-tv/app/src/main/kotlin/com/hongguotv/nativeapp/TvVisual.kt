@@ -3,7 +3,6 @@ package com.hongguotv.nativeapp
 
 import android.app.AlertDialog
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.Drawable
 import android.text.TextUtils
@@ -32,14 +31,13 @@ internal object TvVisual {
         dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(TvStyle.text)
         val titleId = context.resources.getIdentifier("alertTitle", "id", "android")
         if (titleId != 0) dialog.findViewById<TextView>(titleId)?.setTextColor(TvStyle.text)
-        val buttonBackground = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
-            intArrayOf(TvStyle.raised, TvStyle.surface),
-        )
+        // Dialog buttons are capsules (spec 5.6): focus fill + onFocus text, 1.06 scale.
         for (which in listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)) {
             dialog.getButton(which)?.apply {
-                setTextColor(TvStyle.text)
-                backgroundTintList = buttonBackground
+                backgroundTintList = null
+                stateListAnimator = null
+                (parent as? android.view.ViewGroup)?.apply { clipChildren = false; clipToPadding = false }
+                focusText(this, FocusKind.BUTTON)
             }
         }
         dialog.window?.setBackgroundDrawable(panel(context, modal = true))
@@ -53,6 +51,17 @@ internal object TvVisual {
     fun tab(context: Context, focused: Boolean, selected: Boolean): Drawable =
         if (focused || selected) TvStyle.card(context, focused, selected, FocusKind.BUTTON)
         else TvStyle.pill(context, Color.TRANSPARENT)
+
+    /**
+     * Player progress (spec 5.6 "进度条圆头"): a capsule track with a capsule fill whose length
+     * follows the [android.R.id.progress] layer's level, so both ends stay round at any value.
+     * Colors are fixed light-on-dark ([Overlay]) because the bar always sits over video.
+     */
+    fun roundProgress(context: Context, fill: Int = Overlay.accent, track: Int = Color.argb(61, 255, 255, 255)): Drawable =
+        android.graphics.drawable.LayerDrawable(arrayOf(CapsuleBar(track, full = true), CapsuleBar(fill, full = false))).apply {
+            setId(0, android.R.id.background)
+            setId(1, android.R.id.progress)
+        }
 
     fun backdrop(context: Context): Drawable = android.graphics.drawable.ColorDrawable(TvStyle.background)
 
@@ -169,7 +178,11 @@ internal fun segmentedControl(
         cell.nextFocusLeftId = segments.getOrNull(i - 1)?.id ?: cell.id
         cell.nextFocusRightId = segments.getOrNull(i + 1)?.id ?: trailing?.takeIf { it.id != View.NO_ID }?.id ?: cell.id
     }
-    bar.addView(scroll, LinearLayout.LayoutParams(0, -2, 1f))
+    // The scroller pads 6dp for the focus scale but its content must stop at its own edge:
+    // with nothing clipping it, overflowing segments drew over the trailing capsule (237 eps =
+    // 12 segments). This frame clips; [bar] stays unclipped so the trailing capsule can scale.
+    val clip = android.widget.FrameLayout(context).apply { clipChildren = true; addView(scroll) }
+    bar.addView(clip, LinearLayout.LayoutParams(0, -2, 1f))
     if (trailing != null) bar.addView(trailing, LinearLayout.LayoutParams(-2, dp(34f)).apply { leftMargin = dp(12f) })
     segments.getOrNull(selected)?.let { active ->
         scroll.post { scroll.scrollTo((active.left - scroll.width / 2 + active.width / 2).coerceAtLeast(0), 0) }
@@ -234,7 +247,17 @@ internal class SettingsValueView(context: Context) : TextView(context) {
 internal class AppleSwitch(context: Context) : View(context) {
     var isChecked: Boolean = false
         set(value) { if (field != value) { field = value; invalidate() } }
-    val trackColor: Int get() = if (isChecked) TvStyle.positive else OFF
+    /**
+     * Set by the owning row while it is focused: the translucent OFF track nearly vanishes on the
+     * dark theme's white focus row, so it turns opaque #787880 there (knob stays visible).
+     */
+    var rowFocused: Boolean = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+    val trackColor: Int get() = when {
+        isChecked -> TvStyle.positive
+        rowFocused -> FOCUSED_OFF
+        else -> OFF
+    }
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
     private val track = RectF()
 
@@ -264,6 +287,8 @@ internal class AppleSwitch(context: Context) : View(context) {
     private companion object {
         /** rgba(120,120,128,.36): visible on the black page, the white focus row and the light theme. */
         val OFF = Color.argb(92, 120, 120, 128)
+        /** Opaque iOS system gray for the OFF track on a focused row. */
+        val FOCUSED_OFF = Color.rgb(0x78, 0x78, 0x80)
     }
 }
 
@@ -345,4 +370,77 @@ internal class SettingsGroup(context: Context, title: String?, footnote: String?
     private companion object {
         fun cardColor() = if (TvStyle.current.id == "light") TvStyle.surface else Color.argb(19, 255, 255, 255)
     }
+}
+
+/** Capsule bar for [TvVisual.roundProgress]: [full] draws the whole track, else the level's share. */
+private class CapsuleBar(color: Int, private val full: Boolean) : Drawable() {
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+    private val rect = RectF()
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.isEmpty) return
+        val h = b.height().toFloat()
+        val w = if (full) b.width().toFloat() else b.width() * level / 10000f
+        if (w <= 0f) return
+        rect.set(b.left.toFloat(), b.top.toFloat(), b.left + maxOf(w, h), b.bottom.toFloat())
+        canvas.drawRoundRect(rect, h / 2, h / 2, ink)
+    }
+    override fun onLevelChange(level: Int): Boolean { invalidateSelf(); return true }
+    override fun setAlpha(alpha: Int) { ink.alpha = alpha }
+    override fun setColorFilter(colorFilter: ColorFilter?) { ink.colorFilter = colorFilter }
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+/**
+ * Paints a focusable text control (spec 5.1): focused = [TvStyle.focus] fill with
+ * [TvStyle.onFocus] text; selected but unfocused = [TvStyle.raised] with body text (no accent);
+ * otherwise the resting surface with [rest]. [shape] picks the outline (BUTTON = capsule).
+ */
+internal fun paintFocusText(
+    view: TextView, focused: Boolean, selected: Boolean = false,
+    shape: FocusKind = FocusKind.BUTTON, rest: Int = TvStyle.text,
+) {
+    view.background = TvStyle.card(view.context, focused, selected, shape)
+    view.setTextColor(when {
+        focused -> TvStyle.onFocus
+        selected -> TvStyle.text
+        else -> rest
+    })
+}
+
+/**
+ * One call per text control: paints the current state, installs [TvFocus] ([kind] = scale,
+ * [shape] = outline) and keeps [onChange] as the caller's own focus callback. Returns a repaint
+ * for state changes made while the view keeps its focus state (e.g. a tab becoming current).
+ */
+internal fun focusText(
+    view: TextView, kind: FocusKind, shape: FocusKind = kind,
+    selected: () -> Boolean = { false }, rest: () -> Int = { TvStyle.text },
+    onChange: ((Boolean) -> Unit)? = null,
+): () -> Unit {
+    val paint = { focused: Boolean -> paintFocusText(view, focused, selected(), shape, rest()) }
+    paint(view.isFocused)
+    TvFocus.apply(view, kind, shape) { focused -> paint(focused); onChange?.invoke(focused) }
+    return { paint(view.isFocused) }
+}
+
+/**
+ * Focusable card holding several texts (comments, producer works): [TvStyle.card] of [kind]
+ * (12dp for ROW), and while focused every [TextView] inside switches to [TvStyle.onFocus];
+ * each text gets the color it had just before focus back afterwards.
+ */
+internal fun focusCard(view: View, kind: FocusKind = FocusKind.ROW, onChange: ((Boolean) -> Unit)? = null) {
+    val resting = HashMap<TextView, Int>()
+    fun ink(node: View, focused: Boolean) {
+        if (node is TextView) {
+            if (focused) {
+                if (node !in resting) resting[node] = node.currentTextColor
+                node.setTextColor(TvStyle.onFocus)
+            } else resting.remove(node)?.let(node::setTextColor)
+        }
+        if (node is android.view.ViewGroup) for (i in 0 until node.childCount) ink(node.getChildAt(i), focused)
+    }
+    view.background = TvStyle.card(view.context, view.isFocused, false, kind)
+    TvFocus.apply(view, kind) { focused -> ink(view, focused); onChange?.invoke(focused) }
 }

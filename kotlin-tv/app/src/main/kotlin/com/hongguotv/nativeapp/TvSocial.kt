@@ -176,8 +176,8 @@ class TvSocial(
             isFocusable = true
             isFocusableInTouchMode = true
             minHeight = dp(48)
-            background = TvStyle.card(activity, false)
-            setOnFocusChangeListener { _, focus -> background = TvStyle.card(activity, focus) }
+            // Dialog list row as a capsule (spec 5.6): row scale, onFocus text on the focus fill.
+            focusText(this, FocusKind.ROW, FocusKind.BUTTON)
             setOnClickListener { action() }
         }
 
@@ -369,11 +369,9 @@ class TvSocial(
                     isFocusable = true
                     isFocusableInTouchMode = true
                     setPadding(dp(12), dp(10), dp(12), dp(12))
-                    background = TvStyle.card(activity, false)
                     contentDescription = "$author，$content"
-                    setOnFocusChangeListener { _, focused ->
-                        background = TvStyle.card(activity, focused)
-                    }
+                    // 12dp comment card; its texts switch to onFocus on the focus fill.
+                    focusCard(this)
                 }
             card.addView(
                 label("$author  ·  赞 ${row.optLong("likes")}  ·  $date", 13f).apply {

@@ -55,13 +55,9 @@ internal class RankingScreen(
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(7), dp(14), dp(7))
             minHeight = dp(36)
-            fun paint() {
-                setTextColor(if (isSelected) TvStyle.accent else TvStyle.text)
-                background = TvStyle.card(activity, hasFocus(), isSelected)
-            }
-            setOnFocusChangeListener { _, _ -> paint() }
+            // Capsule tab/button: the current board is raised with body text (spec 5.1).
+            focusText(this, FocusKind.BUTTON, selected = { isSelected })
             setOnClickListener { action() }
-            paint()
         }
 
     init {
@@ -71,7 +67,11 @@ internal class RankingScreen(
         title.addView(heading, params(0).apply { weight = 1f })
         title.addView(label("方向键选剧  ·  确定看详情  ·  长按更多", 12f, TvStyle.muted))
         addView(title)
-        val bar = row()
+        // Room for a capsule's 1.06 focus scale at the bar's edges.
+        val bar = row().apply {
+            clipToPadding = false
+            setPadding(dp(3), dp(2), dp(3), dp(2))
+        }
         RankBoard.entries.forEach { board ->
             val control =
                 button(board.label) {
@@ -179,8 +179,7 @@ internal class RankingScreen(
         RankBoard.entries.forEachIndexed { i, b ->
             controls[i].isSelected = state.board == b
             controls[i].text = b.label + if (state.isRefreshing(b)) " …" else ""
-            controls[i].setTextColor(if (state.board == b) TvStyle.accent else TvStyle.text)
-            controls[i].background = TvStyle.card(activity, controls[i].hasFocus(), state.board == b)
+            paintFocusText(controls[i], controls[i].isFocused, state.board == b)
         }
         refreshButton.text = if (state.isRefreshing(state.board)) "读取中…" else "刷新"
         heading.text = "${state.board.label}热播榜"

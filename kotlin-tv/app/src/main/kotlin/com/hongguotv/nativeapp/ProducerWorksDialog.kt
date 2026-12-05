@@ -84,17 +84,14 @@ internal class ProducerWorksDialog(
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 isFocusable = true; isFocusableInTouchMode = true
                 setPadding(dp(8), dp(6), dp(8), dp(6))
-                background = TvStyle.card(activity, false)
                 contentDescription = series.title
             }
             val poster = ImageView(activity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
             card.addView(poster, LinearLayout.LayoutParams(dp(63), dp(84)))
             card.addView(label(series.title + "\n" + series.badge).apply { maxLines = 3 }, LinearLayout.LayoutParams(0, -2, 1f))
             loadCover(poster, series.cover)
-            card.setOnFocusChangeListener { v, focused ->
-                v.background = TvStyle.card(activity, focused)
-                if (focused) loadCover(poster, series.cover)
-            }
+            // 12dp row card with cover + text: focus fill, text switches to onFocus.
+            focusCard(card) { focused -> if (focused) loadCover(poster, series.cover) }
             card.setOnClickListener { close(); openSeries(series) }
             list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         }

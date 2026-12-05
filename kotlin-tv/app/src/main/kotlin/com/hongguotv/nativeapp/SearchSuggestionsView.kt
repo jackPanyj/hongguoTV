@@ -61,6 +61,9 @@ internal class SearchSuggestionsView(
     init {
         isFocusable = false
         line.orientation = if (vertical || grid) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        // Room for a capsule chip's 1.06 focus scale inside the scroller.
+        line.clipToPadding = false
+        if (!grid) line.setPadding(dp(4), dp(2), dp(4), dp(2))
         if (grid) addView(line, LayoutParams(-1, -2))
         else addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(line) }, LayoutParams(-1, -2))
         visibility = GONE
@@ -113,11 +116,8 @@ internal class SearchSuggestionsView(
                     setTextColor(TvStyle.text)
                     setPadding(dp(12), dp(8), dp(12), dp(8))
                     minHeight = if (grid) maxOf(dp(76), (paint.fontSpacing * 2).toInt() + paddingTop + paddingBottom + dp(4)) else dp(36)
-                    background = if (grid) TvStyle.shape(context, TvStyle.surface, TvStyle.outline) else TvStyle.card(context, false)
-                    setOnFocusChangeListener { _, focus ->
-                        background = if (grid) TvStyle.shape(context, if (focus) TvStyle.text else TvStyle.surface, if (focus) TvStyle.text else TvStyle.outline) else TvStyle.card(context, focus)
-                        setTextColor(if (grid && focus) TvStyle.background else TvStyle.text)
-                    }
+                    // Two-line grid entries are 12dp cards; single-line chips are capsules.
+                    focusText(this, if (grid) FocusKind.ROW else FocusKind.BUTTON)
                     setOnClickListener { search(value) }
                 }
             chips += chip

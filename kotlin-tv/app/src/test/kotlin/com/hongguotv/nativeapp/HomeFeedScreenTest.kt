@@ -367,6 +367,45 @@ class HomeFeedScreenTest {
         } finally { screen.close(); controller.pause().stop().destroy() }
     }
 
+    // GradientDrawable.getColor() needs API 24.
+    @Test @Config(sdk = [26]) fun categoryAndActionCapsulesStayReadableAndTheStageKeepsItsPicture() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val player = Playback(activity)
+        val screen = HomeFeedScreen(activity, DramaFeedState(), listOf(TextView(activity)), {},
+            { _, _ -> }, { "账户收藏" }, Backend(), player)
+        fun fill(view: View) = (view.background as android.graphics.drawable.GradientDrawable).color!!.defaultColor
+        try {
+            activity.setContentView(screen)
+            screen.start(true, false)
+            pump(screen)
+            val recommend = texts(screen).first { it.text == "推荐" }
+            val comic = texts(screen).first { it.text == "漫剧" }
+            val watch = texts(screen).first { it.text == "播放全集" }
+            recommend.requestFocus()
+            assertEquals(TvStyle.focus, fill(recommend))
+            assertTrue(TvStyle.contrast(recommend.currentTextColor, TvStyle.focus) >= 4.5)
+            comic.requestFocus()
+            // The current category is raised with body text (no accent); capsules everywhere.
+            assertEquals(TvStyle.raised, fill(recommend))
+            assertEquals(TvStyle.text, recommend.currentTextColor)
+            assertEquals(999 * activity.resources.displayMetrics.density,
+                (recommend.background as android.graphics.drawable.GradientDrawable).cornerRadius, .5f)
+            watch.requestFocus()
+            assertEquals(TvStyle.focus, fill(watch))
+            assertTrue(TvStyle.contrast(watch.currentTextColor, TvStyle.focus) >= 4.5)
+            val stage = get(screen, "stage") as View
+            val hero = get(screen, "hero") as android.widget.FrameLayout
+            stage.requestFocus()
+            assertTrue(stage.hasFocus())
+            assertNotEquals("hero must not turn white", TvStyle.focus,
+                (hero.background as? android.graphics.drawable.GradientDrawable)?.color?.defaultColor)
+            assertNotNull(hero.foreground)
+            watch.requestFocus()
+            assertNull(hero.foreground)
+        } finally { screen.close(); controller.pause().stop().destroy() }
+    }
+
     @Test fun horizontalFeedFocusAndActionsUseTheSelectedSeries() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()

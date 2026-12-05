@@ -90,7 +90,14 @@ internal class TvSearchPanel(
             setPadding(0, dp(6), 0, dp(8))
         }
 
-    private fun action(value: String, click: (View) -> Unit) =
+    /**
+     * Focusable text control: [kind] = focus scale, [shape] = outline. Actions are capsules;
+     * keyboard keys are 12dp blocks (spec 5.6) with the button scale; history entries are cards.
+     */
+    private fun action(
+        value: String, kind: FocusKind = FocusKind.BUTTON, shape: FocusKind = kind,
+        onFocus: ((Boolean) -> Unit)? = null, click: (View) -> Unit,
+    ) =
         TextView(context).apply {
             id = View.generateViewId()
             text = value
@@ -101,11 +108,7 @@ internal class TvSearchPanel(
             minHeight = dp(36)
             setTextColor(TvStyle.text)
             setPadding(dp(4), dp(6), dp(4), dp(6))
-            background = TvStyle.card(context, false)
-            setOnFocusChangeListener { _, focused ->
-                background = TvStyle.shape(context, if (focused) TvStyle.text else TvStyle.surface, radius = 5)
-                setTextColor(if (focused) TvStyle.background else TvStyle.text)
-            }
+            focusText(this, kind, shape, onChange = onFocus)
             setOnClickListener(click)
         }
 
@@ -155,7 +158,13 @@ internal class TvSearchPanel(
         resultStage.addView(resultHeader)
         resultStage.addView(results, LayoutParams(-1, 0, 1f))
         val compact = resources.configuration.screenWidthDp < 800
-        val left = LinearLayout(context).apply { orientation = VERTICAL }
+        // Side padding + unclipped rows leave room for a key's 1.06 focus scale at the edges.
+        val left = LinearLayout(context).apply {
+            orientation = VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(3), 0, dp(3), 0)
+        }
         val leftScroll =
             ScrollView(context).apply {
                 isVerticalScrollBarEnabled = false
@@ -171,18 +180,16 @@ internal class TvSearchPanel(
         val keyboard =
             LinearLayout(context).apply {
                 orientation = VERTICAL
+                clipChildren = false
                 setPadding(0, dp(8), 0, 0)
             }
         "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".chunked(6).forEach { row ->
-            val line = LinearLayout(context)
+            val line = LinearLayout(context).apply { clipChildren = false }
             row.forEach { char ->
-                val key = action(char.toString()) { insert(char.lowercaseChar().toString()) }
                 val keyIndex = keys.size
-                val styleFocus = key.onFocusChangeListener
-                key.setOnFocusChangeListener { view, focused ->
-                    styleFocus?.onFocusChange(view, focused)
+                val key = action(char.toString(), FocusKind.BUTTON, FocusKind.ROW, { focused ->
                     if (focused) { lastKey = keyIndex; suggestionsNavigation() }
-                }
+                }) { insert(char.lowercaseChar().toString()) }
                 keys += key
                 line.addView(
                     key,
@@ -209,7 +216,7 @@ internal class TvSearchPanel(
                 },
             )
         actions.chunked(3).forEach { row ->
-            val line = LinearLayout(context)
+            val line = LinearLayout(context).apply { clipChildren = false }
             row.forEach {
                 line.addView(
                     it,
@@ -258,7 +265,7 @@ internal class TvSearchPanel(
         words.addView(historyLine)
         history.distinct().take(8).forEachIndexed { index, value ->
             val recent =
-                action(value) { submit(value) }
+                action(value, FocusKind.ROW) { submit(value) }
                     .apply {
                         maxLines = 2
                         ellipsize = android.text.TextUtils.TruncateAt.END
