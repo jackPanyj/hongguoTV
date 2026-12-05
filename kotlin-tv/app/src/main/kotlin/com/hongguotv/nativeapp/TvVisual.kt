@@ -15,9 +15,6 @@ import android.widget.TextView
 /** Shared visual language for browsing pages, modal panels and playback controls. */
 internal object TvVisual {
     val accent get() = TvStyle.accent
-    val value get() = TvStyle.muted
-    val primary get() = TvStyle.text
-    val focusedValue get() = TvStyle.text
 
     /** Glass-like solid panel: dark gray at 92% (white at 92% in the light theme), 16dp corners. */
     fun panel(context: Context, modal: Boolean = false) = TvStyle.shape(
@@ -57,14 +54,6 @@ internal object TvVisual {
                 (current == null || current is android.widget.Button)) positive.requestFocus()
         }
     }
-
-    fun row(context: Context, focused: Boolean, selected: Boolean = false, category: Boolean = false): Drawable =
-        if (focused || selected || category) TvStyle.card(context, focused, selected, FocusKind.ROW)
-        else TvStyle.shape(context, Color.TRANSPARENT, radius = 12)
-
-    fun tab(context: Context, focused: Boolean, selected: Boolean): Drawable =
-        if (focused || selected) TvStyle.card(context, focused, selected, FocusKind.BUTTON)
-        else TvStyle.pill(context, Color.TRANSPARENT)
 
     /**
      * Player progress (spec 5.6 "进度条圆头"): a capsule track with a capsule fill whose length

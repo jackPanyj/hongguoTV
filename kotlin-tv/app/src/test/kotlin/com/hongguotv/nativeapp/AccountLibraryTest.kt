@@ -61,6 +61,9 @@ class AccountLibraryTest {
             val root = activity.findViewById<View>(android.R.id.content)
             root.findViewWithTag<View>("settings-category-3").performClick()
             val status = texts(root).single { it.text.startsWith("当前未登录") }
+            // Status, not an explanation: readable secondary text, not a tertiary footnote.
+            assertEquals(TvStyle.muted, status.currentTextColor)
+            assertEquals(15f, status.textSize / status.resources.displayMetrics.scaledDensity, .01f)
             val entry = texts(root).single { it.text.toString() == "登录与账户管理" }
             entry.requestFocus()
             set(account, "credentials", AccountCredentials("test-only"))

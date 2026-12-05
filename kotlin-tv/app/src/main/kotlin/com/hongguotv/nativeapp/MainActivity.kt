@@ -2827,7 +2827,12 @@ class MainActivity : Activity() {
                     toggle("随心看自动播放", library.homeAutoplay) { library.homeAutoplay = it }
                 }
                 3 -> {
-                    settingsAccountStatus = group("账户", accountSettingsLabel()).footnoteView
+                    // Login status is information, not an explanation: secondary colour at 15sp.
+                    settingsAccountStatus =
+                        group("账户", accountSettingsLabel()).footnoteView?.apply {
+                            textSize = 15f
+                            setTextColor(TvStyle.muted)
+                        }
                     setting("登录与账户管理") { cloudAccount.show() }
                     setting("手机控制台 · 搜索 / 遥控 / 账户片单") { phoneConsole.show(null) }
                 }
