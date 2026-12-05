@@ -316,6 +316,14 @@ class HomeSpotlightTest {
         }
     }
 
+    private class Recorder : HeroLoad {
+        var result: Bitmap? = null
+        var missed = false
+        var finished = false
+        override fun done(bitmap: Bitmap?) { result = bitmap; finished = true }
+        override fun miss() { missed = true; finished = true }
+    }
+
     @Test fun aStalledOrMissingCoverDoesNotDelayTheNextHeroBlur() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val main = controller.get()
@@ -323,23 +331,76 @@ class HomeSpotlightTest {
             try {
                 val hero = HomeSpotlight(main, { _, _ -> }) { _, _ -> }
                 val load = MainActivity::class.java.getDeclaredMethod("loadHeroBackdrop",
-                    HomeSpotlight::class.java, HeroTarget::class.java, Function1::class.java).apply { isAccessible = true }
+                    HomeSpotlight::class.java, HeroTarget::class.java, HeroLoad::class.java).apply { isAccessible = true }
                 val source = Bitmap.createBitmap(30, 40, Bitmap.Config.ARGB_8888)
                 val bytes = ByteArrayOutputStream().also { source.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
                 val cachedUrl = "https://example.invalid/hero-b.png"
                 ArtworkCache(File(main.applicationContext.cacheDir, "artwork-v1")).put(cachedUrl, bytes)
-                val results = linkedMapOf<String, Bitmap?>()
                 val a = HeroTarget(Series("a", "未缓存", cover = "http://127.0.0.1:${server.localPort}/slow.png"), "热门发现", null)
                 val b = HeroTarget(Series("b", "已缓存", cover = cachedUrl), "热门发现", null)
-                load.invoke(main, hero, a, { bmp: Bitmap? -> results["a"] = bmp })
-                load.invoke(main, hero, b, { bmp: Bitmap? -> results["b"] = bmp })
+                val ra = Recorder(); val rb = Recorder()
+                load.invoke(main, hero, a, ra)
+                load.invoke(main, hero, b, rb)
                 val deadline = System.currentTimeMillis() + 3_000
-                while (results.size < 2 && System.currentTimeMillis() < deadline) { Thread.sleep(10); advance(10) }
-                assertTrue("A uncached cover finishes (gradients only)", results.containsKey("a"))
-                assertNull(results["a"])
-                assertNotNull("The next blur is not stuck behind a download", results["b"])
+                while (!(ra.finished && rb.finished) && System.currentTimeMillis() < deadline) { Thread.sleep(10); advance(10) }
+                assertTrue("An uncached cover reports a cache miss, not a final 'no blur'", ra.missed)
+                assertNull(ra.result)
+                assertNotNull("The next blur is not stuck behind a download", rb.result)
+                assertFalse(rb.missed)
                 assertEquals("已缓存", hero.title.text.toString())
+                val empty = Recorder()
+                load.invoke(main, hero, HeroTarget(Series("c", "无封面", cover = ""), "热门发现", null), empty)
+                assertTrue("An empty cover is final", empty.finished && !empty.missed && empty.result == null)
             } finally { controller.destroy() }
         }
+    }
+
+    @Test fun heroReportsWhenItsOwnCoverHasLoaded() {
+        val hero = spotlight()
+        val reported = mutableListOf<HeroTarget>()
+        hero.onCoverShown = { reported += it }
+        val target = HeroTarget(resumeSeries, "接着看", resumeEntry)
+        hero.showText(target)
+        hero.image.setImageDrawable(null)
+        assertTrue("Clearing the image is not a load", reported.isEmpty())
+        hero.image.setImageBitmap(Bitmap.createBitmap(30, 40, Bitmap.Config.ARGB_8888))
+        assertEquals(listOf(target), reported)
+    }
+
+    private fun idleHeroWorker(main: MainActivity) {
+        (field(main, "heroWorker") as java.util.concurrent.ExecutorService).submit {}.get(5, TimeUnit.SECONDS)
+        advance(10)
+    }
+
+    @Test fun homeHeroBlurAppearsOnceItsUncachedCoverFinishesLoading() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val main = controller.get()
+        try {
+            val library = field(main, "library") as Library
+            (field(library, "loader") as java.util.concurrent.ExecutorService).submit {}.get(5, TimeUnit.SECONDS)
+            advance(1)
+            val url = "https://example.invalid/late-hero.png"
+            setField(main, "tab", 0)
+            setField(main, "catalog", listOf(Series("late1", "封面未缓存", cover = url), Series("late2", "第二部")))
+            MainActivity::class.java.getDeclaredMethod("showCatalog", Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                .apply { isAccessible = true }.invoke(main, false, false, false)
+            val decor = main.window.decorView
+            decor.measure(View.MeasureSpec.makeMeasureSpec(960, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(540, View.MeasureSpec.EXACTLY))
+            decor.layout(0, 0, 960, 540)
+            advance(300)
+            idleHeroWorker(main)
+            val hero = descendants(decor).filterIsInstance<HomeSpotlight>().single()
+            assertEquals("封面未缓存", hero.title.text.toString())
+            assertFalse("Cover not cached yet: gradients only", backdropDrawables(hero).any { it is BitmapDrawable })
+            // The hero's own cover download finishes: bytes on disk, image set on the view.
+            val source = Bitmap.createBitmap(30, 40, Bitmap.Config.ARGB_8888)
+            val bytes = ByteArrayOutputStream().also { source.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+            ArtworkCache(File(main.applicationContext.cacheDir, "artwork-v1")).put(url, bytes)
+            hero.image.setImageBitmap(source)
+            idleHeroWorker(main)
+            advance(250)
+            assertTrue("The blur is requested again and fades in", backdropDrawables(hero).any { it is BitmapDrawable })
+        } finally { controller.destroy() }
     }
 }

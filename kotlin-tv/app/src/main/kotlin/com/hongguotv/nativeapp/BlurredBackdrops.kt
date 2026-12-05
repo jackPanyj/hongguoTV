@@ -62,3 +62,43 @@ internal fun blurredBackdropDrawable(context: Context, small: Bitmap?): Drawable
     layers += bottom
     return LayerDrawable(layers.toTypedArray())
 }
+
+/**
+ * Alpha of the detail scrim's thinnest (right) end. With [StaticBlur.LIGHT_LIFT] this keeps
+ * muted text at 4.5:1 or more even over a black cover in the light theme (ThemeUsabilityTest).
+ */
+internal const val DETAIL_SCRIM_MIN = .4f
+
+/**
+ * Detail page backdrop (performance rule: one blur layer + at most one full-screen gradient).
+ * The info column runs almost to the right edge, so the left-to-right fade never goes fully
+ * clear: its right end keeps [DETAIL_SCRIM_MIN] of the theme background.
+ */
+internal fun detailBackdropDrawable(context: Context, small: Bitmap?): Drawable {
+    val bg = TvStyle.background
+    val clear = bg and 0x00FFFFFF
+    fun alpha(fraction: Float) = (Math.round(fraction * 255) shl 24) or clear
+    val scrim = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(bg, alpha(.8f), alpha(DETAIL_SCRIM_MIN)))
+    val layers = ArrayList<Drawable>()
+    if (small != null) {
+        layers += BitmapDrawable(context.resources, small).apply {
+            isFilterBitmap = true
+            gravity = Gravity.FILL
+        }
+    }
+    layers += scrim
+    return LayerDrawable(layers.toTypedArray())
+}
+
+/**
+ * Cover image that reports when an image lands on it (the normal artwork load finishing), so a
+ * cache-only blur that missed can ask again. Clearing the image does not report.
+ */
+internal class CoverImageView(context: Context) : android.widget.ImageView(context) {
+    var onImage: (() -> Unit)? = null
+
+    override fun setImageDrawable(drawable: Drawable?) {
+        super.setImageDrawable(drawable)
+        if (drawable != null) onImage?.invoke()
+    }
+}

@@ -295,6 +295,10 @@ class MainActivity : Activity() {
         Executors.newSingleThreadExecutor { Thread(it, "hongguotv-hero-blur").apply { priority = Thread.NORM_PRIORITY - 1 } }
     private val heroBackdrops = BlurredBackdrops(16, heroWorker, java.util.concurrent.Executor { main.post(it) })
     private var heroController: HeroFocusController? = null
+    /** In-flight cache-only blur for the open detail page, and whether its blur is on screen. */
+    private var detailBlur: Cancellable? = null
+    private var detailBlurShown = false
+    private var detailBlurRetry = false
     /** Undoes the home page's full-width bleed (shell padding clip + page-column margins). */
     private var homeBleedRestore: (() -> Unit)? = null
     private var homeFromCache = false
@@ -2178,9 +2182,11 @@ class MainActivity : Activity() {
                 )
             }
         heroController = controller
+        // The blur reads cached covers only; once the hero's own cover load lands, ask again.
+        if (hero != null && controller != null) hero.onCoverShown = { controller.coverReady(it) }
         if (hero != null && initial != null) {
             // First frame: copy (and an already-cached blur) from data in hand, no waiting.
-            hero.show(initial, heroBackdrops.get(initial.series.id))
+            hero.show(initial, heroBackdrops.get(blurKey(initial.series.id)))
             controller?.focus(initial)
         }
         val home =
@@ -2289,38 +2295,46 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Blurs are tinted per theme (darkened or lifted), so the cache key carries the theme. */
+    private fun blurKey(seriesId: String) = "${TvStyle.current.id}/$seriesId"
+
+    /**
+     * Cache-only blur source (memory or disk, never the network): the work runs on [heroWorker]
+     * and never touches views. Null = the cover is not cached yet (or could not be decoded).
+     */
+    private fun cachedBlurSource(cover: String, width: Int, height: Int): () -> android.graphics.Bitmap? {
+        val loader = artwork
+        val background = TvStyle.background
+        return {
+            val art = loader.cached(cover) ?: loader.decodeCached(cover, width, height)
+            val soft =
+                if (art != null && Build.VERSION.SDK_INT >= 26 && art.config == android.graphics.Bitmap.Config.HARDWARE)
+                    art.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                else art
+            soft?.let { StaticBlur.render(it, background) }
+        }
+    }
+
     /**
      * Controller `load` for the home hero: swap the copy now, then fetch the blurred backdrop.
-     * The cover comes from the poster's already-decoded artwork when possible; the work runs on
-     * [heroWorker] and never touches views. An empty or failing cover yields gradients only.
+     * The cover comes from the poster's already-decoded artwork when possible. An empty cover is
+     * final (gradients only); an uncached one is a miss, retried once the hero's cover loads.
      */
     private fun loadHeroBackdrop(
         hero: HomeSpotlight,
         target: HeroTarget,
-        done: (android.graphics.Bitmap?) -> Unit,
+        result: HeroLoad,
     ): Cancellable {
         hero.showText(target)
         val cover = target.series.cover
         if (cover.isBlank() || heroWorker.isShutdown) {
-            done(null)
+            result.done(null)
             return Cancellable {}
         }
-        val loader = artwork
-        val width = dp(150)
-        val height = dp(214)
         return heroBackdrops.request(
-            target.series.id,
-            source = {
-                // Memory/disk only: a miss shows gradients now and the blur appears on the next
-                // focus move or visibility edge, once the poster's own load filled the cache.
-                val art = loader.cached(cover) ?: loader.decodeCached(cover, width, height)
-                val soft =
-                    if (art != null && Build.VERSION.SDK_INT >= 26 && art.config == android.graphics.Bitmap.Config.HARDWARE)
-                        art.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
-                    else art
-                soft?.let(StaticBlur::render)
-            },
-            done = done,
+            blurKey(target.series.id),
+            source = cachedBlurSource(cover, dp(150), dp(214)),
+            done = { small -> if (small != null) result.done(small) else result.miss() },
         )
     }
 
@@ -2501,29 +2515,45 @@ class MainActivity : Activity() {
 
     /** Same cache-only blurred cover as the home hero, behind the whole detail page. */
     private fun showDetailBackdrop(series: Series) {
-        root.background = blurredBackdropDrawable(this, heroBackdrops.get(series.id))
-        if (heroBackdrops.get(series.id) != null || series.cover.isBlank() || heroWorker.isShutdown) return
+        detailBlur?.cancel()
+        detailBlur = null
+        detailBlurRetry = false
+        val cached = heroBackdrops.get(blurKey(series.id))
+        detailBlurShown = cached != null
+        root.background = detailBackdropDrawable(this, cached)
+        requestDetailBlur(series)
+    }
+
+    /**
+     * Cache-only, never the network: a miss keeps the gradient. Called when the page opens and
+     * again when the page's own cover load lands (which fills the cache).
+     */
+    private fun requestDetailBlur(series: Series) {
+        if (detailBlurShown || series.cover.isBlank() || heroWorker.isShutdown) return
+        if (detailBlur != null) {
+            // The cover landed while a lookup was in flight; if that lookup missed, look again.
+            detailBlurRetry = true
+            return
+        }
+        detailBlurRetry = false
         val ticket = generation
-        val loader = artwork
-        val cover = series.cover
-        val width = dp(138)
-        val height = dp(196)
-        heroBackdrops.request(
-            series.id,
-            source = {
-                // Memory/disk only, never the network: a miss keeps the gradients.
-                val art = loader.cached(cover) ?: loader.decodeCached(cover, width, height)
-                val soft =
-                    if (art != null && Build.VERSION.SDK_INT >= 26 && art.config == android.graphics.Bitmap.Config.HARDWARE)
-                        art.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
-                    else art
-                soft?.let(StaticBlur::render)
-            },
-            done = { small ->
-                if (small != null && generation == ticket && screen == "detail" && detail?.series?.id == series.id)
-                    root.background = blurredBackdropDrawable(this, small)
-            },
-        )
+        var finished = false
+        val handle =
+            heroBackdrops.request(
+                blurKey(series.id),
+                source = cachedBlurSource(series.cover, dp(138), dp(196)),
+                done = { small ->
+                    finished = true
+                    detailBlur = null
+                    if (generation == ticket && screen == "detail" && detail?.series?.id == series.id) {
+                        if (small != null) {
+                            detailBlurShown = true
+                            root.background = detailBackdropDrawable(this, small)
+                        } else if (detailBlurRetry) requestDetailBlur(series)
+                    }
+                },
+            )
+        if (!finished) detailBlur = handle
     }
 
     private fun detailFavoriteLabel(id: String): String =
@@ -3043,10 +3073,13 @@ class MainActivity : Activity() {
         hero.gravity = Gravity.TOP
         hero.clipChildren = false
         hero.setPadding(0, dp(12), 0, dp(12))
-        val image = ImageView(this).apply {
+        val coverTicket = generation
+        val image = CoverImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = TvStyle.shape(this@MainActivity, TvStyle.surface, radius = 14)
             clipToOutline = true
+            // The cover is in the cache now: a blur that missed on open can be made.
+            onImage = { if (generation == coverTicket && screen == "detail") requestDetailBlur(data.series) }
         }
         hero.addView(image, lp(dp(138), dp(196)).apply { rightMargin = dp(28) })
         loadCover(image, data.series.cover)

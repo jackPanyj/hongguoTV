@@ -101,4 +101,29 @@ class StaticBlurTest {
         val without = blurredBackdropDrawable(ctx, null) as LayerDrawable
         assertEquals(2, without.numberOfLayers)
     }
+
+    @Test fun renderKeepsTheDarkThemeDarkening() {
+        val src = Bitmap.createBitmap(96, 54, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFFFFFF.toInt()) }
+        val out = StaticBlur.render(src, 0xFF000000.toInt())
+        assertEquals(0xFF8C8C8C.toInt(), out.getPixel(out.width / 2, out.height / 2))
+    }
+
+    @Test fun renderLiftsTowardALightBackgroundInsteadOfDarkening() {
+        val background = 0xFFF2F2F7.toInt()
+        val src = Bitmap.createBitmap(96, 54, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF000000.toInt()) }
+        val px = StaticBlur.render(src, background).let { it.getPixel(it.width / 2, it.height / 2) }
+        fun ch(c: Int, shift: Int) = (c shr shift) and 0xFF
+        for (shift in listOf(16, 8, 0)) {
+            assertEquals(ch(background, shift) * StaticBlur.LIGHT_LIFT, ch(px, shift).toFloat(), 1.5f)
+        }
+    }
+
+    @Test fun detailBackdropIsOneBlurLayerAndOneGradient() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val withBmp = detailBackdropDrawable(ctx, bmp()) as LayerDrawable
+        assertEquals(2, withBmp.numberOfLayers)
+        assertTrue(withBmp.getDrawable(0) is BitmapDrawable)
+        assertTrue(withBmp.getDrawable(1) is android.graphics.drawable.GradientDrawable)
+        assertEquals(1, (detailBackdropDrawable(ctx, null) as LayerDrawable).numberOfLayers)
+    }
 }

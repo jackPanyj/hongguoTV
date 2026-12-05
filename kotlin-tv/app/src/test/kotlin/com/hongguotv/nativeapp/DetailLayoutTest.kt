@@ -153,4 +153,48 @@ class DetailLayoutTest {
         assertEquals("已看" to TvStyle.muted, marker(finished.episodes[1] as TextView))
         assertEquals("1", (finished.episodes[0] as TextView).text.toString())
     }
+
+    private fun field(target: Any, name: String): Any? =
+        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
+
+    private fun setField(target: Any, name: String, value: Any?) =
+        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(target, value)
+
+    private fun layers(drawable: android.graphics.drawable.Drawable?): List<android.graphics.drawable.Drawable> = when (drawable) {
+        null -> emptyList()
+        is android.graphics.drawable.LayerDrawable -> (0 until drawable.numberOfLayers).flatMap { layers(drawable.getDrawable(it)) }
+        else -> listOf(drawable)
+    }
+
+    private fun descendants(view: android.view.View): List<android.view.View> =
+        listOf(view) + if (view is android.view.ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+
+    @Test fun detailBlurAppearsOnceTheUncachedCoverFinishesLoading() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val main = controller.get()
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        fun idle() {
+            (field(main, "heroWorker") as java.util.concurrent.ExecutorService).submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            looper.idleFor(java.time.Duration.ofMillis(10))
+        }
+        try {
+            val library = field(main, "library") as Library
+            (field(library, "loader") as java.util.concurrent.ExecutorService).submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            looper.idle()
+            val url = "https://example.invalid/late-detail.png"
+            setField(main, "detail", com.hongguotv.core.Detail(com.hongguotv.core.Series("d1", "详情页", cover = url), listOf("e1", "e2")))
+            MainActivity::class.java.getDeclaredMethod("showDetail", Boolean::class.javaPrimitiveType)
+                .apply { isAccessible = true }.invoke(main, false)
+            idle()
+            val root = field(main, "root") as android.view.View
+            assertFalse("Cover not cached yet: gradient only", layers(root.background).any { it is android.graphics.drawable.BitmapDrawable })
+            val source = android.graphics.Bitmap.createBitmap(30, 40, android.graphics.Bitmap.Config.ARGB_8888)
+            val bytes = java.io.ByteArrayOutputStream().also { source.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+            ArtworkCache(java.io.File(main.applicationContext.cacheDir, "artwork-v1")).put(url, bytes)
+            val cover = descendants(main.window.decorView).filterIsInstance<CoverImageView>().single()
+            cover.setImageBitmap(source)
+            idle()
+            assertTrue("The page's own cover load triggers the blur", layers(root.background).any { it is android.graphics.drawable.BitmapDrawable })
+        } finally { controller.destroy() }
+    }
 }

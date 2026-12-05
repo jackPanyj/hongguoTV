@@ -18,8 +18,10 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class HeroFocusControllerTest {
-    private class Request(val target: HeroTarget, val done: (Bitmap?) -> Unit) {
+    private class Request(val target: HeroTarget, val result: HeroLoad) {
         var cancelled = false
+        fun done(bitmap: Bitmap?) = result.done(bitmap)
+        fun miss() = result.miss()
     }
 
     private val requests = mutableListOf<Request>()
@@ -41,10 +43,10 @@ class HeroFocusControllerTest {
         controller = HeroFocusController(
             handler = Handler(Looper.getMainLooper()),
             visible = { visible },
-            load = { t, done ->
-                val r = Request(t, done)
+            load = { t, result ->
+                val r = Request(t, result)
                 requests += r
-                if (syncLoad) done(syncBitmap)
+                if (syncLoad) result.done(syncBitmap)
                 Cancellable { r.cancelled = true }
             },
             show = { t, _ -> shown += t },
@@ -163,6 +165,97 @@ class HeroFocusControllerTest {
         advance(250)
         requests.single().done(null)
         controller.onVisibilityChanged()
+        assertEquals(1, requests.size)
+    }
+
+    @Test fun cacheMissShowsTheCopyButRetriesOnTheNextFocus() {
+        val a = target("a")
+        controller.focus(a)
+        advance(250)
+        requests.single().miss()
+        assertEquals("Copy and gradients appear at once", listOf(a), shown)
+        controller.focus(a)
+        advance(249)
+        assertEquals(1, requests.size)
+        advance(1)
+        assertEquals("A miss is not 'shown': the same series is requested again", 2, requests.size)
+        requests.last().done(null)
+        controller.focus(a)
+        advance(300)
+        assertEquals("…but a final result is", 2, requests.size)
+    }
+
+    @Test fun cacheMissRetriesWhenTheVisibilityComesBack() {
+        val a = target("a")
+        controller.focus(a)
+        advance(250)
+        requests.single().miss()
+        controller.onVisibilityChanged()
+        assertEquals(2, requests.size)
+    }
+
+    @Test fun missThenAnotherSeriesThenBackReloadsTheFirst() {
+        val a = target("a"); val b = target("b")
+        controller.focus(a)
+        advance(250)
+        requests.single().done(null)
+        controller.focus(b)
+        advance(250)
+        requests.last().miss()
+        controller.focus(a)
+        advance(250)
+        assertEquals("The hero shows b's copy now, so a must be loaded again", listOf(a, b, a), requests.map { it.target })
+    }
+
+    @Test fun coverArrivingAfterAMissRequestsTheBlurAgainAtOnce() {
+        val a = target("a")
+        controller.focus(a)
+        advance(250)
+        requests.single().miss()
+        controller.coverReady(a)
+        assertEquals("No extra debounce: the series has already settled", 2, requests.size)
+        requests.last().done(syncBitmap)
+        controller.coverReady(a)
+        assertEquals("Once shown, a later cover load does nothing", 2, requests.size)
+    }
+
+    @Test fun coverReadyForAStaleOrUnsettledSeriesDoesNothing() {
+        val a = target("a"); val b = target("b")
+        controller.focus(a)
+        advance(250)
+        requests.single().miss()
+        controller.focus(b)
+        controller.coverReady(a)
+        assertEquals("Focus has moved on", 1, requests.size)
+        advance(250)
+        assertEquals(listOf(a, b), requests.map { it.target })
+        controller.dispose()
+        requests.last().miss()
+        controller.coverReady(b)
+        assertEquals(2, requests.size)
+    }
+
+    @Test fun coverArrivingWhileTheBlurIsLoadingRetriesIfThatLoadMissed() {
+        val a = target("a")
+        controller.focus(a)
+        advance(250)
+        val first = requests.single()
+        controller.coverReady(a) // the cover landed after the worker had already looked
+        assertEquals("The in-flight load is kept", 1, requests.size)
+        assertTrue(!first.cancelled)
+        first.miss()
+        assertEquals("…and retried once it reports the miss", 2, requests.size)
+        requests.last().miss()
+        assertEquals("No loop without a new cover event", 2, requests.size)
+    }
+
+    @Test fun hiddenHeroDoesNotRetryOnCoverReady() {
+        val a = target("a")
+        controller.focus(a)
+        advance(250)
+        requests.single().miss()
+        visible = false
+        controller.coverReady(a)
         assertEquals(1, requests.size)
     }
 }

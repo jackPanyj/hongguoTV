@@ -60,6 +60,8 @@ internal class HomeSpotlight(
         private set
     private var coverUrl: String? = null
     private var backdropBitmap: Bitmap? = null
+    /** Called with the current target when its cover image has loaded into [image]. */
+    var onCoverShown: ((HeroTarget) -> Unit)? = null
 
     /** Alpha on a plain background view needs no offscreen buffer while it fades. */
     private class Layer(context: Context) : View(context) {
@@ -121,7 +123,8 @@ internal class HomeSpotlight(
         info.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(22) })
         content.addView(info, LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(12); rightMargin = dp(24) })
 
-        image = ImageView(context).apply {
+        image = CoverImageView(context).apply {
+            onImage = { target?.let { onCoverShown?.invoke(it) } }
             scaleType = ImageView.ScaleType.CENTER_CROP
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             val radius = 14 * resources.displayMetrics.density
