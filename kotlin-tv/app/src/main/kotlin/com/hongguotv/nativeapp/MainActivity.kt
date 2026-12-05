@@ -1009,6 +1009,8 @@ class MainActivity : Activity() {
         showCatalog(load = ((next <= 2 || next == 7 && query.isNotBlank()) && catalog.isEmpty()),
             focusNav = keepNavigationFocus && (followFocus || next != 7 && next != 6))
         if (next == 7 && !followFocus) tvSearchPanel?.entry()?.requestFocus()
+        // A page built while browsing the rail must not pull focus into its content.
+        if (followFocus) nav.getOrNull(next)?.takeIf { !it.hasFocus() }?.requestFocus()
         refreshAccountSection()
     }
 
@@ -1317,7 +1319,7 @@ class MainActivity : Activity() {
             nav.forEach { it.nextFocusDownId = panel.entry().id }
             if (query.isBlank()) {
                 panel.results.addView(TvEmptyState(this, "想看什么？", "输入剧名或拼音，选择联想词或按搜索\n也可以用手机输入"), lp(-1, -1))
-                panel.entry().requestFocus()
+                if (focusNav) nav[tab].requestFocus() else panel.entry().requestFocus()
                 return
             }
         } else if (tab > 2) {
