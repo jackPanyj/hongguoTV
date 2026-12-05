@@ -6,6 +6,23 @@
 
 非官方红果短剧电视客户端。Kotlin 原生 APK，安装后联网使用，仅提供 APK 安装包。
 
+## 关于这个 fork
+
+这是 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 的个人 fork。分支约定：
+
+| 分支 | 用途 |
+|---|---|
+| `main` | 自己的改动，可以自由修改 |
+| `upstream-sync` | 只用来同步上游，不在上面提交任何东西 |
+| `perf/low-end-tv` 等功能分支 | 单独的一组改动，方便合并或向上游提 PR |
+
+同步上游（第一次需要先添加远程：`git remote add upstream https://github.com/N3urda/hongguoTV.git`）：
+
+```bash
+git checkout upstream-sync && git pull upstream main && git push origin upstream-sync
+git checkout main && git merge upstream-sync
+```
+
 ## 免责声明
 
 本项目是个人开发和维护的非官方客户端，用于学习研究与个人技术交流，与红果短剧及其运营主体不存在隶属、合作、代言或官方授权关系。项目名称及文中涉及的第三方名称、商标，仅用于说明适配对象，不代表官方认可。
