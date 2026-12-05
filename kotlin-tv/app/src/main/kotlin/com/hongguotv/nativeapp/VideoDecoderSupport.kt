@@ -27,8 +27,37 @@ internal fun supportsSoftwareFormat(codec: MediaCodecInfo, format: Format): Bool
         (format.width <= 0 || format.height <= 0 || codec.capabilities?.videoCapabilities == null ||
             codec.isVideoSizeAndRateSupportedV21(format.width, format.height, format.frameRate.toDouble()))
 
+/**
+ * "Force software" is only honoured when the device has a software decoder for this MIME type.
+ * Some TV ROMs remove the platform HEVC software decoder; refusing hardware there would make
+ * every episode unplayable instead of merely slower.
+ */
+internal fun <T> effectiveDecoderMode(
+    mode: VideoDecoderMode,
+    candidates: List<T>,
+    softwareOnly: (T) -> Boolean,
+): VideoDecoderMode =
+    if (mode == VideoDecoderMode.SOFTWARE_ONLY && candidates.none(softwareOnly)) VideoDecoderMode.AUTOMATIC else mode
+
+/** The decoders Media3 may consider for capabilities and initialization in [mode]. */
+internal fun <T> selectableVideoDecoders(
+    candidates: List<T>,
+    mode: VideoDecoderMode,
+    softwareOnly: (T) -> Boolean,
+): List<T> =
+    if (effectiveDecoderMode(mode, candidates, softwareOnly) == VideoDecoderMode.SOFTWARE_ONLY) candidates.filter(softwareOnly)
+    else candidates
+
 @UnstableApi
 internal fun videoDecoderCandidates(
+    candidates: List<MediaCodecInfo>,
+    format: Format,
+    requestedMode: VideoDecoderMode,
+): List<MediaCodecInfo> = videoDecoderCandidatesIn(
+    candidates, format, effectiveDecoderMode(requestedMode, candidates) { it.softwareOnly })
+
+@UnstableApi
+private fun videoDecoderCandidatesIn(
     candidates: List<MediaCodecInfo>,
     format: Format,
     mode: VideoDecoderMode,
@@ -50,11 +79,14 @@ internal fun supportsCompatibleHevc(codec: MediaCodecInfo, format: Format, mode:
     if (profile.first != CodecProfileLevel.HEVCProfileMain ||
         profile.second != CodecProfileLevel.HEVCMainTierLevel62 ||
         minOf(format.width, format.height) !in 1..1080 || maxOf(format.width, format.height) > 1920 ||
-        format.frameRate > 30f) return false
+        format.frameRate > MAX_COMPATIBLE_HEVC_FPS) return false
     // Missing frame rate is not permission to skip the device's rate limit.
     return supportsHevcWithoutLevel(codec,
         if (format.frameRate <= 0) format.buildUpon().setFrameRate(30f).build() else format)
 }
+
+/** 30 fps nominal; MP4 timescales often round to values such as 30.000002. */
+private const val MAX_COMPATIBLE_HEVC_FPS = 30.05f
 
 internal data class VideoDecoderSupport(val playable: Boolean, val softwareOnly: Boolean)
 

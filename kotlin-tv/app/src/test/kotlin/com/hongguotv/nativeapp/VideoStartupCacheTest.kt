@@ -88,6 +88,66 @@ class VideoStartupCacheTest {
     }
 
     @Test
+    fun secondPlaybackIsServedFromTheDiskCacheEvenWhenTheCdnUrlChanges() {
+        val file = ByteArray(2 * 1024 * 1024 + 123) { (it % 251).toByte() }
+        java.nio.ByteBuffer.wrap(file)
+            .putInt(8)
+            .put("ftyp".toByteArray())
+            .putInt(8)
+            .put("moov".toByteArray())
+        val ranges = mutableListOf<String>()
+        val http =
+            OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val header = chain.request().header("Range")!!
+                    synchronized(ranges) { ranges += header }
+                    val limits = header.removePrefix("bytes=").split('-').map(String::toInt)
+                    val end = minOf(file.lastIndex, limits[1])
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(206)
+                        .message("partial")
+                        .header("Content-Range", "bytes ${limits[0]}-$end/${file.size}")
+                        .body(file.copyOfRange(limits[0], end + 1).toResponseBody())
+                        .build()
+                }
+                .build()
+        val dir = java.nio.file.Files.createTempDirectory("video-cache").toFile()
+        val cache = VideoCache.create(org.robolectric.RuntimeEnvironment.getApplication(), dir, 1024L * 1024 * 1024)
+        fun play(url: String): ByteArray {
+            val video = RemoteVideo(http, StreamInfo(url, null, "测试")).prepare()
+            val source = VideoDataSource(video, cache)
+            try {
+                source.open(DataSpec.Builder().setUri(url).setPosition(0).build())
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(40000)
+                while (true) {
+                    val n = source.read(buffer, 0, buffer.size)
+                    if (n == -1) break
+                    out.write(buffer, 0, n)
+                }
+                return out.toByteArray()
+            } finally {
+                source.close()
+                video.close()
+            }
+        }
+        try {
+            assertArrayEquals(file, play("https://cdn-a.example.test/video?sig=1"))
+            assertTrue("first playback downloads past the prepared prefix", ranges.size > 1)
+            ranges.clear()
+            // Signed CDN URLs change between visits; the identity comes from the media itself.
+            assertArrayEquals(file, play("https://cdn-b.example.test/video?sig=2"))
+            assertEquals("only the index probe of prepare() may hit the network", listOf("bytes=0-262143"), ranges)
+            assertTrue(cache.cacheSpace >= file.size)
+        } finally {
+            cache.release()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun uncachedPlayerReadReturnsBeforeTheRestOfTheHttpRangeArrives() {
         val file = ByteArray(1024 * 1024) { (it % 251).toByte() }
         java.nio.ByteBuffer.wrap(file)

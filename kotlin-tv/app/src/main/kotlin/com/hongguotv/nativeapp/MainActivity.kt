@@ -694,6 +694,8 @@ class MainActivity : Activity() {
     // 启动入口：创建根容器，初始化账户、更新和媒体控制，再异步读取本机记录。
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // Open the video disk cache off the main thread so the first playback does not wait on it.
+        Thread { VideoCache.get(applicationContext) }.apply { isDaemon = true }.start()
         TvStyle.load(this)
         ContentRepository.deviceStore = PreferencesPlayerDeviceStore(
             getSharedPreferences("native-player-device", MODE_PRIVATE)
@@ -2685,6 +2687,20 @@ class MainActivity : Activity() {
                     decoder = setting("解码方式  ·  ${library.videoDecoderMode.label}") { showVideoDecoderPicker(decoder, false) }
                     lateinit var route: TextView
                     route = setting("播放线路  ·  ${library.playbackRoute.label}") { showRoutePicker(route, false) }
+                    lateinit var videoCache: TextView
+                    fun showCacheUsage() = Thread {
+                        val used = VideoCache.usedBytes(applicationContext)
+                        main.post { if (videoCache.isAttachedToWindow) videoCache.text = videoCacheLabel(used) }
+                    }.apply { isDaemon = true }.start()
+                    videoCache = setting("清除视频缓存  ·  计算中…") {
+                        tvTools.confirm("清除视频缓存", "删除已看过剧集的缓存数据？之后回看需要重新下载。", videoCache) {
+                            Thread {
+                                VideoCache.clear(applicationContext)
+                                showCacheUsage()
+                            }.apply { isDaemon = true }.start()
+                        }
+                    }
+                    showCacheUsage()
                     toggle("常驻播放进度", library.alwaysShowProgress) { library.alwaysShowProgress = it }
                     toggle("显示网速", library.showNetworkSpeed) { library.showNetworkSpeed = it }
                     toggle("自动连播", library.autoNext) { library.autoNext = it }
@@ -3823,7 +3839,7 @@ class MainActivity : Activity() {
             .build()
 
     private fun episodeSource(remote: RemoteVideo, id: String) =
-        playbackSourceFactory { VideoDataSource(remote) }
+        playbackSourceFactory { VideoDataSource(remote, VideoCache.get(this)) }
             .createMediaSource(
                 MediaItem.Builder()
                     .setMediaId(id)
@@ -5378,6 +5394,11 @@ class MainActivity : Activity() {
             playEpisode(episodeIndex, if (playError) retryPosition else currentPosition(),
                 if (playError) retryAutoplay else player?.playWhenReady ?: requestedAutoplay, recreateView = true)
         }
+    }
+
+    private fun videoCacheLabel(used: Long): String {
+        val mb = used / (1024 * 1024)
+        return "清除视频缓存  ·  已用 ${mb}MB / ${VideoCache.MAX_BYTES / (1024 * 1024 * 1024)}GB"
     }
 
     private fun showVideoDecoderPicker(anchor: TextView, inPlayer: Boolean) {

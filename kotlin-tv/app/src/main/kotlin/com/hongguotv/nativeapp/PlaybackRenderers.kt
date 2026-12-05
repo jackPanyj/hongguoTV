@@ -69,7 +69,7 @@ private class PlaybackVideoRenderer(
             format, videoDecoderMode(),
         )
         android.util.Log.i("HGPlayback", "videoCandidates mode=${videoDecoderMode()} mime=${format.sampleMimeType} " +
-            "codecs=${format.codecs} size=${format.width}x${format.height} decoders=${candidates.joinToString { it.name }}")
+            "codecs=${format.codecs} size=${format.width}x${format.height} fps=${format.frameRate} decoders=${candidates.joinToString { it.name }}")
         return candidates
     }
 
@@ -79,9 +79,12 @@ private class PlaybackVideoRenderer(
         newFormat: Format,
     ): DecoderReuseEvaluation {
         val mode = videoDecoderMode()
+        // A hardware codec initialized under "force software" means the device had no software
+        // decoder (see effectiveDecoderMode); judge reuse as automatic mode would.
+        val hardwareMode = if (mode == VideoDecoderMode.SOFTWARE_ONLY && !codecInfo.softwareOnly) VideoDecoderMode.AUTOMATIC else mode
         val canUseDecoder = supportsSoftwareFormat(codecInfo, newFormat) ||
-            (mode != VideoDecoderMode.SOFTWARE_ONLY && (codecInfo.isFormatSupported(newFormat) ||
-                supportsCompatibleHevc(codecInfo, newFormat, mode)))
+            (hardwareMode != VideoDecoderMode.SOFTWARE_ONLY && (codecInfo.isFormatSupported(newFormat) ||
+                supportsCompatibleHevc(codecInfo, newFormat, hardwareMode)))
         if (!canUseDecoder || initializedMode != null && initializedMode != mode) {
             return DecoderReuseEvaluation(
                 codecInfo.name,
@@ -138,7 +141,7 @@ private class PlaybackRenderers(
         // Media3 uses this selector for both track capabilities and codec initialization.
         val videoSelector = MediaCodecSelector { mimeType, secure, tunneling ->
             val candidates = mediaCodecSelector.getDecoderInfos(mimeType, secure, tunneling)
-            if (videoDecoderMode() == VideoDecoderMode.SOFTWARE_ONLY) candidates.filter { it.softwareOnly } else candidates
+            selectableVideoDecoders(candidates, videoDecoderMode()) { it.softwareOnly }
         }
         // The only bundled extension is the Android 5 audio renderer.
         out += PlaybackVideoRenderer(

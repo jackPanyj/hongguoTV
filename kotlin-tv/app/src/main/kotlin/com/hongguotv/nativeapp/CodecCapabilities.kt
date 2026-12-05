@@ -15,6 +15,7 @@ import com.hongguotv.core.VideoTracks
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object CodecCapabilities {
+    private const val AUTOMATIC_HEVC_POLICY = 2
     private val lessons = DecoderLessons()
     private var prefs: SharedPreferences? = null
     private val verdicts = HashMap<String, Boolean>()
@@ -25,11 +26,12 @@ object CodecCapabilities {
         // v1 banned a codec/size globally after any failure. Those verdicts cannot be migrated.
         val store = context.getSharedPreferences("native-decoder-lessons-v2", Context.MODE_PRIVATE)
         prefs = store
-        // Earlier automatic mode could reject Main@L6.2 without ever trying compatible hardware.
+        // Earlier automatic mode could reject Main@L6.2 without ever trying compatible hardware
+        // (policy 1), or rejected nominal 30 fps streams that round to 30.000002 (policy 2).
         // Re-evaluate those old HEVC verdicts once; retain manual hardware/software failures.
-        val retryAutomaticHevc = store.getInt("automatic_hevc_policy", 0) < 1
+        val retryAutomaticHevc = store.getInt("automatic_hevc_policy", 0) < AUTOMATIC_HEVC_POLICY
         lessons.restore(store.getStringSet("failures", emptySet()) ?: emptySet(), retryAutomaticHevc)
-        if (retryAutomaticHevc) store.edit().putInt("automatic_hevc_policy", 1)
+        if (retryAutomaticHevc) store.edit().putInt("automatic_hevc_policy", AUTOMATIC_HEVC_POLICY)
             .putStringSet("failures", lessons.keys()).apply()
     }
 
