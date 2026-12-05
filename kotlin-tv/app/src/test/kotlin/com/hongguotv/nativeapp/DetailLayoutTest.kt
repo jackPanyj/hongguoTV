@@ -57,6 +57,54 @@ class DetailLayoutTest {
             onGroup = {}, onJump = { _, _ -> }, onSelect = {},
         ).also { activity.setContentView(it) }
 
+    private fun layout(view: android.view.View, widthDp: Int) {
+        val px = (widthDp * view.resources.displayMetrics.density).toInt()
+        view.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(px, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
+        )
+        view.layout(0, 0, px, view.measuredHeight)
+    }
+
+    /** Right edge of [child] in [ancestor]'s coordinates. */
+    private fun rightIn(child: android.view.View, ancestor: android.view.View): Int {
+        var x = child.right
+        var parent = child.parent as android.view.View
+        while (parent !== ancestor) { x += parent.left; parent = parent.parent as android.view.View }
+        return x
+    }
+
+    @Test fun narrowScreenShrinksTilesInsteadOfClippingTheLastColumn() {
+        val activity = activity()
+        val density = activity.resources.displayMetrics.density
+        val selector = EpisodeSelectorView(activity, 20, 0, 0, null, false, onGroup = {}, onJump = { _, _ -> }, onSelect = {})
+        layout(selector, 760)
+        val last = selector.episodes[9]
+        assertTrue("last tile right ${rightIn(last, selector)} within ${selector.width}", rightIn(last, selector) <= selector.width)
+        assertTrue(last.width < (74 * density).toInt())
+        assertTrue(last.width > 0)
+        // Second row lines up with the first.
+        assertEquals(selector.episodes[0].width, selector.episodes[10].width)
+    }
+
+    @Test fun playerPanelTilesAndSegmentsStayClearOverVideo() {
+        val activity = activity()
+        val selector = EpisodeSelectorView(activity, 45, 3, 0, null, false, onGroup = {}, onJump = { _, _ -> }, onSelect = {},
+            transparent = true, showJump = false)
+        activity.setContentView(selector)
+        assertNull(selector.episodes[0].background)
+        assertNull(selector.episodes[3].background)
+        assertEquals(TvStyle.accent, (selector.episodes[3] as TextView).currentTextColor)
+        val current = selector.groupButtons[0]
+        assertEquals(Color.TRANSPARENT, fill(current))
+        assertEquals(TvStyle.accent, current.currentTextColor)
+        assertNull((current.parent as android.view.View).background)
+        // Focus still shows the white capsule.
+        selector.episodes[1].requestFocus()
+        assertEquals(TvStyle.focus, fill(selector.episodes[1]))
+        assertEquals(TvStyle.onFocus, (selector.episodes[1] as TextView).currentTextColor)
+    }
+
     @Test fun episodeTileKeepsExistingMarkers() {
         val activity = activity()
         val density = activity.resources.displayMetrics.density
@@ -66,8 +114,9 @@ class DetailLayoutTest {
         assertEquals("当前" to TvStyle.accent, marker(current))
         assertEquals("上次" to TvStyle.muted, marker(resumed.episodes[2] as TextView))
         assertEquals("4\n当前", current.text.toString())
-        assertEquals((74 * density).toInt(), current.layoutParams.width)
-        assertEquals((50 * density).toInt(), current.layoutParams.height)
+        layout(resumed, 960)
+        assertEquals((74 * density).toInt().toFloat(), current.width.toFloat(), 1f)
+        assertEquals((50 * density).toInt(), current.height)
         val finished = selector(activity, current = 3, lastWatched = 1, completed = true)
         assertEquals("已看" to TvStyle.muted, marker(finished.episodes[1] as TextView))
         assertEquals("1", (finished.episodes[0] as TextView).text.toString())

@@ -43,9 +43,26 @@ internal class EpisodeSelectorView(
         }
     }
 
-    /** 74×50dp on the detail page (spec 5.4); in the player panel tiles share the row width. */
-    private fun tileParams() =
-        (if (transparent) LayoutParams(0, dp(50), 1f) else LayoutParams(dp(74), dp(50))).apply { rightMargin = dp(10) }
+    /** Tiles share the row by weight, so every column always fits; see [TileRow] for the 74dp cap. */
+    private fun tileParams() = LayoutParams(0, dp(50), 1f).apply { rightMargin = dp(10) }
+
+    /**
+     * Episode row. On the detail page its width is capped so each tile is at most 74dp wide
+     * (spec 5.4); a narrower screen shrinks the tiles instead of clipping the last columns.
+     * The player panel ([maxWidth] = 0) keeps the full available width.
+     */
+    private class TileRow(context: Context, private val maxWidth: Int) : LinearLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            var spec = widthMeasureSpec
+            if (maxWidth > 0) {
+                val size = MeasureSpec.getSize(widthMeasureSpec)
+                val width = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) maxWidth
+                    else minOf(size, maxWidth)
+                spec = MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY)
+            }
+            super.onMeasure(spec, heightMeasureSpec)
+        }
+    }
 
     init {
         orientation = VERTICAL
@@ -69,7 +86,7 @@ internal class EpisodeSelectorView(
         }
         val labels = (0..maxGroup).map { index -> "${index * 20 + 1}–${minOf((index + 1) * 20, count)}" }
         val ranges = segmentedControl(context, labels, group, { index -> if (index != group) onGroup(index) },
-            if (showJump) jump else null)
+            if (showJump) jump else null, transparent)
         labels.indices.forEach { index ->
             val cell = ranges.findViewWithTag<TextView>("segment-$index")
             cell.tag = "episode-group-$index"
@@ -85,7 +102,8 @@ internal class EpisodeSelectorView(
             setPadding(dp(6), dp(4), 0, dp(4))
         })
         (group * 20 until minOf((group + 1) * 20, count)).toList().chunked(columns).forEach { numbers ->
-            val row = LinearLayout(context).apply {
+            val rowPadding = dp(6) * 2
+            val row = TileRow(context, if (transparent) 0 else columns * (dp(74) + dp(10)) + rowPadding).apply {
                 clipChildren = false
                 clipToPadding = false
                 // 1.10 focus scale on a 74×50 tile overflows by ~4dp per side.
@@ -115,8 +133,14 @@ internal class EpisodeSelectorView(
                     setPadding(dp(2), dp(2), dp(2), dp(2))
                     contentDescription = "第 ${index + 1} 集"
                     fun paint(focused: Boolean) {
-                        background = TvStyle.card(context, focused, isSelected, FocusKind.EPISODE)
-                        setTextColor(if (focused) TvStyle.onFocus else TvStyle.text)
+                        // Over video (player panel) unfocused tiles stay clear, as before the restyle.
+                        background = if (transparent && !focused) null
+                            else TvStyle.card(context, focused, isSelected, FocusKind.EPISODE)
+                        setTextColor(when {
+                            focused -> TvStyle.onFocus
+                            transparent && isSelected -> TvStyle.accent
+                            else -> TvStyle.text
+                        })
                         text = if (focused) focusedText else normal
                     }
                     paint(false)
@@ -129,8 +153,7 @@ internal class EpisodeSelectorView(
                 row.addView(cell, tileParams())
                 episodes += cell
             }
-            // The player's panel is as wide as the screen allows: tiles share the row there.
-            if (transparent) repeat(columns - numbers.size) { row.addView(Space(context), tileParams()) }
+            repeat(columns - numbers.size) { row.addView(Space(context), tileParams()) }
             addView(row, LayoutParams(-1, -2))
         }
         val activeGroup = groupButtons[group.coerceIn(groupButtons.indices)]

@@ -80,6 +80,7 @@ internal fun segmentedControl(
     selected: Int,
     onPick: (Int) -> Unit,
     trailing: View?,
+    transparent: Boolean = false,
 ): LinearLayout {
     val density = context.resources.displayMetrics.density
     fun dp(n: Float) = (n * density).toInt()
@@ -93,7 +94,8 @@ internal fun segmentedControl(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
-        background = TvStyle.shape(context, segmentBarColor(), radius = 12)
+        // Over video (player panel) the bar stays clear.
+        if (!transparent) background = TvStyle.shape(context, segmentBarColor(), radius = 12)
         clipChildren = false
         clipToPadding = false
     }
@@ -123,10 +125,15 @@ internal fun segmentedControl(
             fun paint(focused: Boolean) {
                 background = when {
                     focused -> TvStyle.card(context, true, kind = FocusKind.BUTTON)
-                    isSelected -> TvStyle.pill(context, segmentOnColor())
+                    isSelected && !transparent -> TvStyle.pill(context, segmentOnColor())
                     else -> TvStyle.pill(context, Color.TRANSPARENT)
                 }
-                setTextColor(if (focused) TvStyle.onFocus else if (isSelected) TvStyle.text else TvStyle.muted)
+                // Transparent mode keeps the player's previous colors: accent marks the current range.
+                setTextColor(when {
+                    focused -> TvStyle.onFocus
+                    isSelected -> if (transparent) TvStyle.accent else TvStyle.text
+                    else -> TvStyle.muted
+                })
                 setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
             }
             paint(false)
