@@ -63,8 +63,16 @@ internal class HomeSpotlight(
     /** Called with the current target when its cover image has loaded into [image]. */
     var onCoverShown: ((HeroTarget) -> Unit)? = null
 
-    /** Alpha on a plain background view needs no offscreen buffer while it fades. */
+    /**
+     * One backdrop layer (blur + two gradients). It sits on a hardware layer: the three
+     * full-width fills are rasterised once into a texture, and every later frame (scrolling the
+     * rows, the 200ms crossfade's alpha) composites that one texture. Drawn directly, the weak
+     * MiTV GPU paid for all three fills per layer per frame, and the crossfade's two stacked
+     * layers made it miss frames (spec 6.6).
+     */
     private class Layer(context: Context) : View(context) {
+        init { setLayerType(LAYER_TYPE_HARDWARE, null) }
+
         override fun hasOverlappingRendering() = false
     }
 
