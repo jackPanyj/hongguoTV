@@ -87,22 +87,54 @@ class DetailLayoutTest {
         assertEquals(selector.episodes[0].width, selector.episodes[10].width)
     }
 
-    @Test fun playerPanelTilesAndSegmentsStayClearOverVideo() {
-        val activity = activity()
+    private fun assertPlayerPanelReadable(activity: Activity) {
         val selector = EpisodeSelectorView(activity, 45, 3, 0, null, false, onGroup = {}, onJump = { _, _ -> }, onSelect = {},
             transparent = true, showJump = false)
         activity.setContentView(selector)
         assertNull(selector.episodes[0].background)
         assertNull(selector.episodes[3].background)
-        assertEquals(TvStyle.accent, (selector.episodes[3] as TextView).currentTextColor)
+        assertEquals(Overlay.text, (selector.episodes[0] as TextView).currentTextColor)
+        assertEquals(Overlay.accent, (selector.episodes[3] as TextView).currentTextColor)
         val current = selector.groupButtons[0]
         assertEquals(Color.TRANSPARENT, fill(current))
-        assertEquals(TvStyle.accent, current.currentTextColor)
+        assertEquals(Overlay.accent, current.currentTextColor)
+        assertEquals(Overlay.muted, selector.groupButtons[1].currentTextColor)
         assertNull((current.parent as android.view.View).background)
-        // Focus still shows the white capsule.
+        // Focus is the white capsule / tile with black text in every theme.
         selector.episodes[1].requestFocus()
-        assertEquals(TvStyle.focus, fill(selector.episodes[1]))
-        assertEquals(TvStyle.onFocus, (selector.episodes[1] as TextView).currentTextColor)
+        assertEquals(Color.WHITE, fill(selector.episodes[1]))
+        assertEquals(Color.BLACK, (selector.episodes[1] as TextView).currentTextColor)
+        selector.groupButtons[1].requestFocus()
+        assertEquals(Color.WHITE, fill(selector.groupButtons[1]))
+        assertEquals(Color.BLACK, selector.groupButtons[1].currentTextColor)
+        // Light text over the HUD's near-black scrim stays readable.
+        assertTrue(TvStyle.contrast(Overlay.text, Color.BLACK) >= 4.5)
+        assertTrue(TvStyle.contrast(Overlay.muted, Color.BLACK) >= 4.5)
+    }
+
+    @Test fun playerPanelTilesAndSegmentsStayClearOverVideo() {
+        val activity = activity()
+        TvStyle.select(activity, TvStyle.themes.first { it.id == "dark" })
+        assertPlayerPanelReadable(activity)
+    }
+
+    @Test fun playerPanelKeepsLightOnDarkColorsInTheLightTheme() {
+        val activity = activity()
+        try {
+            TvStyle.select(activity, TvStyle.themes.first { it.id == "light" })
+            assertPlayerPanelReadable(activity)
+        } finally {
+            TvStyle.select(activity, TvStyle.themes.first { it.id == "dark" })
+        }
+    }
+
+    @Test fun tilesAreExactly74dpOnTheTvDetailPage() {
+        val activity = activity()
+        val density = activity.resources.displayMetrics.density
+        val selector = EpisodeSelectorView(activity, 20, 0, 0, null, false, onGroup = {}, onJump = { _, _ -> }, onSelect = {})
+        // 960dp TV: 5% insets (48dp each side) and the content's 8dp side padding leave 848dp.
+        layout(selector, 848)
+        selector.episodes.forEach { assertEquals((74 * density).toInt(), it.width) }
     }
 
     @Test fun episodeTileKeepsExistingMarkers() {

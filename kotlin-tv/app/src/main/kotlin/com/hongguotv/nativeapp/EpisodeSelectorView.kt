@@ -98,12 +98,13 @@ internal class EpisodeSelectorView(
         addView(TextView(context).apply {
             text = if (touchMode) "点按集数播放" else "高亮为当前集 · 上次为续播位置 · 方向键选择，确定播放"
             textSize = 12f
-            setTextColor(TvStyle.muted)
+            setTextColor(if (transparent) Overlay.muted else TvStyle.muted)
             setPadding(dp(6), dp(4), 0, dp(4))
         })
         (group * 20 until minOf((group + 1) * 20, count)).toList().chunked(columns).forEach { numbers ->
             val rowPadding = dp(6) * 2
-            val row = TileRow(context, if (transparent) 0 else columns * (dp(74) + dp(10)) + rowPadding).apply {
+            // The last column has no right margin, so the cap is exactly columns × 74dp plus gaps.
+            val row = TileRow(context, if (transparent) 0 else columns * dp(74) + (columns - 1) * dp(10) + rowPadding).apply {
                 clipChildren = false
                 clipToPadding = false
                 // 1.10 focus scale on a 74×50 tile overflows by ~4dp per side.
@@ -116,8 +117,11 @@ internal class EpisodeSelectorView(
                     else -> null
                 }
                 val number = "${index + 1}"
-                val normal = tileText(number, marker, if (index == current) TvStyle.accent else TvStyle.muted)
-                val focusedText = tileText(number, marker, TvStyle.onFocus)
+                val normal = tileText(number, marker, when {
+                    transparent -> if (index == current) Overlay.accent else Overlay.muted
+                    else -> if (index == current) TvStyle.accent else TvStyle.muted
+                })
+                val focusedText = tileText(number, marker, if (transparent) Overlay.onFocus else TvStyle.onFocus)
                 val cell = TextView(context).apply {
                     id = View.generateViewId()
                     tag = "episode-$index"
@@ -134,11 +138,13 @@ internal class EpisodeSelectorView(
                     contentDescription = "第 ${index + 1} 集"
                     fun paint(focused: Boolean) {
                         // Over video (player panel) unfocused tiles stay clear, as before the restyle.
-                        background = if (transparent && !focused) null
-                            else TvStyle.card(context, focused, isSelected, FocusKind.EPISODE)
+                        background = when {
+                            transparent -> if (focused) Overlay.tile(context) else null
+                            else -> TvStyle.card(context, focused, isSelected, FocusKind.EPISODE)
+                        }
                         setTextColor(when {
+                            transparent -> if (focused) Overlay.onFocus else if (isSelected) Overlay.accent else Overlay.text
                             focused -> TvStyle.onFocus
-                            transparent && isSelected -> TvStyle.accent
                             else -> TvStyle.text
                         })
                         text = if (focused) focusedText else normal
@@ -154,6 +160,7 @@ internal class EpisodeSelectorView(
                 episodes += cell
             }
             repeat(columns - numbers.size) { row.addView(Space(context), tileParams()) }
+            (row.getChildAt(row.childCount - 1).layoutParams as LayoutParams).rightMargin = 0
             addView(row, LayoutParams(-1, -2))
         }
         val activeGroup = groupButtons[group.coerceIn(groupButtons.indices)]

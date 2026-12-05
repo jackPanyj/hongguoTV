@@ -62,6 +62,29 @@ internal object TvVisual {
 /** Detail page favorite button: a single glyph, the full action stays in contentDescription. */
 internal fun favoriteGlyph(favorited: Boolean) = if (favorited) "✓" else "＋"
 
+/**
+ * Fixed light-on-dark colors for controls drawn over video (the player's episode panel sits on
+ * the HUD's near-black scrim): the dark theme's values whatever the selected theme, so the light
+ * theme's dark text and dark focus capsule never vanish into the scrim.
+ */
+internal object Overlay {
+    val text = Color.parseColor("#F5F5F7")
+    val muted = Color.argb(158, 235, 235, 245)
+    val accent = Color.parseColor("#FF5A4E")
+    const val focus = Color.WHITE
+    const val onFocus = Color.BLACK
+    private var tile: Drawable.ConstantState? = null
+
+    /** White capsule for a focused segment, cached like [TvStyle.pill]. */
+    fun capsule(context: Context): Drawable = TvStyle.pill(context, focus)
+
+    /** White 12dp tile for a focused episode, built once and shared via its ConstantState. */
+    fun tile(context: Context): Drawable {
+        val state = tile ?: TvStyle.shape(context, focus, radius = 12).constantState!!.also { tile = it }
+        return state.newDrawable(context.resources)
+    }
+}
+
 /** iOS segmented control colors: the bar, and the current segment while it is not focused. */
 internal fun segmentBarColor() =
     if (TvStyle.current.id == "light") Color.argb(15, 0, 0, 0) else Color.argb(20, 255, 255, 255)
@@ -124,14 +147,16 @@ internal fun segmentedControl(
             setPadding(dp(14f), 0, dp(14f), 0)
             fun paint(focused: Boolean) {
                 background = when {
+                    focused && transparent -> Overlay.capsule(context)
                     focused -> TvStyle.card(context, true, kind = FocusKind.BUTTON)
                     isSelected && !transparent -> TvStyle.pill(context, segmentOnColor())
                     else -> TvStyle.pill(context, Color.TRANSPARENT)
                 }
                 // Transparent mode keeps the player's previous colors: accent marks the current range.
                 setTextColor(when {
+                    transparent -> if (focused) Overlay.onFocus else if (isSelected) Overlay.accent else Overlay.muted
                     focused -> TvStyle.onFocus
-                    isSelected -> if (transparent) TvStyle.accent else TvStyle.text
+                    isSelected -> TvStyle.text
                     else -> TvStyle.muted
                 })
                 setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
