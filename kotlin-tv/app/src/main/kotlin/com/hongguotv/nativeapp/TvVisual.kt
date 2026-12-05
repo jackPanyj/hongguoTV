@@ -87,15 +87,19 @@ internal object Overlay {
     val accent = Color.parseColor("#FF5A4E")
     const val focus = Color.WHITE
     const val onFocus = Color.BLACK
-    private var tile: Drawable.ConstantState? = null
+    /** Per density: the state holds pixels (one entry on a real TV). */
+    private val tiles = HashMap<Float, Drawable.ConstantState>()
 
     /** White capsule for a focused segment, cached like [TvStyle.pill]. */
     fun capsule(context: Context): Drawable = TvStyle.pill(context, focus)
 
     /** White 12dp tile for a focused episode, built once and shared via its ConstantState. */
     fun tile(context: Context): Drawable {
-        val state = tile ?: TvStyle.shape(context, focus, radius = 12).constantState!!.also { tile = it }
-        return state.newDrawable(context.resources)
+        val state = tiles.getOrPut(context.resources.displayMetrics.density) {
+            TvStyle.shape(context, focus, radius = 12).constantState!!
+        }
+        // Without Resources: the state is already in pixels (see TvStyle.card).
+        return state.newDrawable()
     }
 }
 

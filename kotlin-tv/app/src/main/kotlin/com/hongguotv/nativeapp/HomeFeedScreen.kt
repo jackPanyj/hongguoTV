@@ -332,8 +332,9 @@ internal class HomeFeedScreen(
         }
         // The video panel keeps its picture and text: focus is a 2dp ring over it (POSTER ring),
         // not a white fill, and it does not scale (a full-height player would overlap the page).
+        // The ring follows the panel's own 16dp clip so its corners are not cut.
         stage.setOnFocusChangeListener { _, focused ->
-            hero.foreground = if (focused) heroRing ?: TvStyle.card(activity, true, kind = FocusKind.POSTER).also { heroRing = it } else null
+            hero.foreground = if (focused) heroRing ?: TvStyle.posterRing(activity, 16f).also { heroRing = it } else null
         }
         stage.setOnClickListener { toggle() }
         hero.setOnClickListener { toggle() }

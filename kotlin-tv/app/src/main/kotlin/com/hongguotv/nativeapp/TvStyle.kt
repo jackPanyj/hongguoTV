@@ -96,8 +96,8 @@ object TvStyle {
      * Focus moves repaint every visible card. Building the gradient once per (theme, state, kind)
      * and handing out light copies from its ConstantState avoids a fresh GradientDrawable state per
      * card per key press; each view still gets its own Drawable for bounds.
-     * Focused = [focus] fill (posters keep their image: transparent fill + 2dp [focus] ring);
-     * selected but unfocused = [raised]; no accent stroke anywhere.
+     * Focused = [focus] fill (posters keep their image: transparent fill + 2dp [focus] ring, see
+     * [posterRing]); selected but unfocused = [raised]; no accent stroke anywhere.
      */
     internal fun card(
         context: Context, focused: Boolean, selected: Boolean = false, kind: FocusKind = FocusKind.BUTTON,
@@ -105,21 +105,44 @@ object TvStyle {
     ): android.graphics.drawable.Drawable {
         val density = context.resources.displayMetrics.density
         val poster = kind == FocusKind.POSTER
+        if (focused && poster) return posterRing(context)
         val radiusDp = when (kind) {
             FocusKind.POSTER, FocusKind.EPISODE, FocusKind.ROW -> 12f
             FocusKind.BUTTON, FocusKind.RAIL -> CAPSULE_DP
         }
         val key = CardKey(
             fill = when {
-                focused -> if (poster) Color.TRANSPARENT else focus
+                focused -> focus
                 unfocusedFill != null -> unfocusedFill
                 selected -> raised
                 else -> surface
             },
-            stroke = if (focused && poster) focus else Color.TRANSPARENT,
-            strokeWidth = if (focused && poster) maxOf(1, (2 * density).toInt()) else 0,
+            stroke = Color.TRANSPARENT,
+            strokeWidth = 0,
             radius = radiusDp * density,
         )
+        return cached(key)
+    }
+
+    /**
+     * The focused poster ring: a [POSTER_RING_DP] [focus] outline drawn over artwork that is
+     * clipped to a [radiusDp] round rect of the same bounds. GradientDrawable centres its stroke
+     * on a rect inset by half the stroke, so the corner radius is reduced by that half: the
+     * ring's outer edge then lies exactly on the artwork's clip outline and its inner edge is
+     * concentric with it (with the full radius, the ring's corners bulge past the clip).
+     */
+    internal fun posterRing(context: Context, radiusDp: Float = 12f): android.graphics.drawable.Drawable {
+        val density = context.resources.displayMetrics.density
+        val width = posterRingWidth(context)
+        return cached(CardKey(Color.TRANSPARENT, focus, width, radiusDp * density - width / 2f))
+    }
+
+    const val POSTER_RING_DP = 2f
+
+    internal fun posterRingWidth(context: Context) =
+        maxOf(1, Math.round(POSTER_RING_DP * context.resources.displayMetrics.density))
+
+    private fun cached(key: CardKey): android.graphics.drawable.Drawable {
         val state = cards.getOrPut(key) {
             GradientDrawable().apply {
                 setColor(key.fill)
@@ -128,7 +151,10 @@ object TvStyle {
             }.constantState!!
         }
         // No mutate(): callers never recolor a card, so copies can share the immutable state.
-        return state.newDrawable(context.resources)
+        // No Resources either: the state already holds pixels for this density, and
+        // newDrawable(res) would rescale them from the default 160dpi (2x radius and stroke on
+        // a 320dpi TV).
+        return state.newDrawable()
     }
 
     /** Fill of the unfocused current episode tile: visibly off the page in both themes. */
@@ -150,6 +176,6 @@ object TvStyle {
                 cornerRadius = CAPSULE_DP * context.resources.displayMetrics.density
             }.constantState!!
         }
-        return state.newDrawable(context.resources)
+        return state.newDrawable()
     }
 }
