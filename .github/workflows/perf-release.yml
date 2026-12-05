@@ -73,7 +73,23 @@ jobs:
           cp "$apks/app-armeabi-v7a-release.apk" "$out/hongguotv-perf-$v-arm32-v7a.apk"
           cp "$apks/app-arm64-v8a-release.apk" "$out/hongguotv-perf-$v-arm64-v8a.apk"
           cp "$apks/app-universal-release.apk" "$out/hongguotv-perf-$v-universal.apk"
-          (cd "$out" && sha256sum *.apk > SHA256SUMS)
+          # update.json is what the installed perf app polls (UpdateChannel.PERF in AppUpdates.kt).
+          # Read package, versions and minSdk from the APK itself so the in-app checks match exactly.
+          apk="$out/hongguotv-perf-$v-universal.apk"
+          badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk")"
+          pkg="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<<"$badging")"
+          code="$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" <<<"$badging")"
+          name="$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" <<<"$badging")"
+          min="$(sed -n "s/^minSdkVersion:'\([0-9]*\)'.*/\1/p" <<<"$badging")"
+          [[ "$pkg" == com.hongguotv.nativeapp.perf && "$code" == "$HONGGUOTV_VERSION_CODE" && "$name" == "$v-perf" && -n "$min" ]] \
+            || { echo "::error::Unexpected APK identity: $pkg $code $name $min"; exit 1; }
+          jq -n --arg pkg "$pkg" --argjson code "$code" --arg name "$name" --argjson min "$min" \
+            --arg tag "perf-v$v" --arg file "$(basename "$apk")" --argjson size "$(stat -c %s "$apk")" \
+            --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --arg notes "红果TV优化版 $name" \
+            '{schema:1, packageName:$pkg, versionCode:$code, versionName:$name, minSdk:$min, tag:$tag,
+              notes:$notes, apk:{name:$file, size:$size, sha256:$sha}}' > "$out/update.json"
+          cat "$out/update.json"
+          (cd "$out" && sha256sum *.apk update.json > SHA256SUMS)
           echo "DIST=$out" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

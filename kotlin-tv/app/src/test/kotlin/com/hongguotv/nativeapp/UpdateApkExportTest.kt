@@ -1,6 +1,7 @@
 package com.hongguotv.nativeapp
 
 import com.hongguotv.core.AppUpdate
+import com.hongguotv.core.UpdateChannel
 import com.hongguotv.core.UpdateFiles
 import java.io.File
 import java.io.IOException
@@ -56,5 +57,8 @@ class UpdateApkExportTest {
         assertEquals(metadata, AppUpdate.parse(AppUpdater.cachedUpdate(metadata), 23))
         val legacy = metadata.copy(minSdk = 21, fileName = metadata.fileName.replace("android6", "android5"))
         assertEquals(legacy, AppUpdate.parse(AppUpdater.cachedUpdate(legacy), 22))
+        val perf = metadata.copy(versionName = "0.16.30.2-perf", tag = "perf-v0.16.30.2",
+            fileName = "hongguotv-perf-0.16.30.2-universal.apk", channel = UpdateChannel.PERF)
+        assertEquals(perf, AppUpdate.parse(AppUpdater.cachedUpdate(perf), 23, UpdateChannel.PERF))
     }
 }

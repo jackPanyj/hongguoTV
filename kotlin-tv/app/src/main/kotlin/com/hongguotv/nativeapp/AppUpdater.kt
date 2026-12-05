@@ -22,6 +22,7 @@ import android.widget.TextView
 import androidx.core.content.FileProvider
 import com.hongguotv.core.AppUpdate
 import com.hongguotv.core.AppUpdateRepository
+import com.hongguotv.core.UpdateChannel
 import com.hongguotv.core.AppUpdateRoute
 import com.hongguotv.core.AppUpdateSource
 import com.hongguotv.core.UpdateFiles
@@ -39,7 +40,8 @@ class AppUpdater(
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val preferences = activity.getSharedPreferences("app_updates", Activity.MODE_PRIVATE)
-    private val repository = repository ?: AppUpdateRepository(Build.VERSION.SDK_INT) { updateRoute }
+    private val channel = UpdateChannel.forPackage(activity.packageName)
+    private val repository = repository ?: AppUpdateRepository(Build.VERSION.SDK_INT, channel) { updateRoute }
     private val apk = File(activity.cacheDir, "updates/update.apk")
     private var task: Future<*>? = null
     private var generation = 0
@@ -390,7 +392,7 @@ class AppUpdater(
 
         internal fun cachedUpdate(update: AppUpdate): String = org.json.JSONObject().apply {
             put("schema", 1)
-            put("packageName", "com.hongguotv.nativeapp")
+            put("packageName", update.channel.packageName)
             put("versionCode", update.versionCode)
             put("versionName", update.versionName)
             put("minSdk", update.minSdk)
@@ -456,7 +458,7 @@ class AppUpdater(
         val cached = preferences.getString("downloaded_update", null) ?: return
         work({
             runCatching {
-                val update = AppUpdate.parse(cached, Build.VERSION.SDK_INT)
+                val update = AppUpdate.parse(cached, Build.VERSION.SDK_INT, channel)
                 check(update.newerThan(BuildConfig.VERSION_CODE.toLong(), Build.VERSION.SDK_INT))
                 validateApk(update)
                 update

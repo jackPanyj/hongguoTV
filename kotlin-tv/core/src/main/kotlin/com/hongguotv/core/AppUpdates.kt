@@ -11,25 +11,48 @@ import java.io.InputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-data class AppUpdate(val versionCode: Long, val versionName: String, val minSdk: Int,
-                     val tag: String, val fileName: String, val size: Long, val sha256: String, val notes: String) {
-    fun newerThan(installed: Long, sdk: Int) = versionCode > installed && minSdk <= sdk
-    val downloadUrl get() = "$RELEASES/download/$tag/$fileName"
+/** Where a build looks for its updates. Each channel only accepts its own package, tags and files. */
+data class UpdateChannel(
+    val repository: String,
+    val packageName: String,
+    val tagPrefix: String,
+    val filePattern: Regex,
+) {
+    val releases get() = "https://github.com/$repository/releases"
+
     companion object {
-        const val REPOSITORY = "N3urda/hongguoTV"
-        const val RELEASES = "https://github.com/$REPOSITORY/releases"
+        val OFFICIAL = UpdateChannel("N3urda/hongguoTV", "com.hongguotv.nativeapp", "kotlin-v",
+            Regex("hongguotv-kotlin-[0-9][0-9A-Za-z.+-]{0,80}-android[568]\\.apk"))
+        /** The low-end-TV build published from the fork (see .github/workflows/perf-release.yml). */
+        val PERF = UpdateChannel("jackPanyj/hongguoTV", "com.hongguotv.nativeapp.perf", "perf-v",
+            Regex("hongguotv-perf-[0-9][0-9A-Za-z.+-]{0,80}-universal\\.apk"))
+
+        fun forPackage(packageName: String): UpdateChannel = if (packageName == PERF.packageName) PERF else OFFICIAL
+    }
+}
+
+data class AppUpdate(val versionCode: Long, val versionName: String, val minSdk: Int,
+                     val tag: String, val fileName: String, val size: Long, val sha256: String, val notes: String,
+                     val channel: UpdateChannel = UpdateChannel.OFFICIAL) {
+    fun newerThan(installed: Long, sdk: Int) = versionCode > installed && minSdk <= sdk
+    val downloadUrl get() = "${channel.releases}/download/$tag/$fileName"
+    companion object {
+        val REPOSITORY = UpdateChannel.OFFICIAL.repository
+        val RELEASES = UpdateChannel.OFFICIAL.releases
         const val MAX_APK_BYTES = 80L * 1024 * 1024
-        fun parse(json: String, sdk: Int = 21): AppUpdate {
+        fun parse(json: String, sdk: Int = 21, channel: UpdateChannel = UpdateChannel.OFFICIAL): AppUpdate {
             val o = JSONObject(json)
-            require(o.getInt("schema") == 1 && o.getString("packageName") == "com.hongguotv.nativeapp") { "更新信息不匹配" }
-            val platform = if (sdk >= 23) o.optJSONObject("platformApk") else null
+            require(o.getInt("schema") == 1 && o.getString("packageName") == channel.packageName) { "更新信息不匹配" }
+            val platform = if (sdk >= 23 && channel == UpdateChannel.OFFICIAL) o.optJSONObject("platformApk") else null
             val apk = platform ?: o.getJSONObject("apk")
             val update = AppUpdate(o.getLong("versionCode"), o.getString("versionName"), if (platform != null) 23 else o.getInt("minSdk"),
-                o.getString("tag"), apk.getString("name"), apk.getLong("size"), apk.getString("sha256").lowercase(), o.optString("notes").take(1500))
+                o.getString("tag"), apk.getString("name"), apk.getLong("size"), apk.getString("sha256").lowercase(), o.optString("notes").take(1500),
+                channel)
             require(update.versionCode in 1..Int.MAX_VALUE.toLong() && update.minSdk in 21..100)
             require(update.versionName.matches(Regex("[0-9][0-9A-Za-z.+-]{0,63}")))
-            require(update.tag.matches(Regex("kotlin-v[0-9][0-9A-Za-z.+-]{0,80}")))
-            require(update.fileName.matches(Regex("hongguotv-kotlin-[0-9][0-9A-Za-z.+-]{0,80}-android[568]\\.apk")))
+            require(update.tag.startsWith(channel.tagPrefix) &&
+                update.tag.removePrefix(channel.tagPrefix).matches(Regex("[0-9][0-9A-Za-z.+-]{0,80}")))
+            require(update.fileName.matches(channel.filePattern))
             if (platform != null) require(update.fileName.endsWith("-android6.apk"))
             require(update.size in 1..MAX_APK_BYTES && update.sha256.matches(Regex("[0-9a-f]{64}")))
             return update
@@ -109,8 +132,13 @@ class AppUpdateRepository internal constructor(
     private val http: OkHttpClient,
     private val sdk: Int = 21,
     private val route: () -> AppUpdateRoute = { AppUpdateRoute.AUTOMATIC },
+    private val channel: UpdateChannel = UpdateChannel.OFFICIAL,
 ) : AppUpdateSource {
-    constructor(sdk: Int = 21, route: () -> AppUpdateRoute = { AppUpdateRoute.AUTOMATIC }) : this(
+    constructor(
+        sdk: Int = 21,
+        channel: UpdateChannel = UpdateChannel.OFFICIAL,
+        route: () -> AppUpdateRoute = { AppUpdateRoute.AUTOMATIC },
+    ) : this(
         OkHttpClient.Builder()
             .connectionPool(SharedHttp.pool)
             .connectTimeout(8, TimeUnit.SECONDS)
@@ -128,6 +156,7 @@ class AppUpdateRepository internal constructor(
             .build(),
         sdk,
         route,
+        channel,
     )
 
     private val cancellation = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -161,13 +190,13 @@ class AppUpdateRepository internal constructor(
         throw failure ?: IOException("更新源暂不可用，请稍后重试")
     }
 
-    override fun latest(): AppUpdate = fromSources("${AppUpdate.RELEASES}/latest/download/update.json", 15) { response ->
+    override fun latest(): AppUpdate = fromSources("${channel.releases}/latest/download/update.json", 15) { response ->
         val bytes = response.body?.byteStream()?.use { input ->
             val out = ByteArrayOutputStream(); val buffer = ByteArray(4096)
             while (true) { val n = input.read(buffer); if (n < 0) break; if (out.size() + n > 65536) throw IOException("更新信息过大"); out.write(buffer, 0, n) }
             out.toByteArray()
         } ?: throw IOException("更新信息为空")
-        try { AppUpdate.parse(bytes.toString(Charsets.UTF_8), sdk) } catch (_: Exception) { throw IOException("更新信息格式不正确") }
+        try { AppUpdate.parse(bytes.toString(Charsets.UTF_8), sdk, channel) } catch (_: Exception) { throw IOException("更新信息格式不正确") }
     }
 
     override fun download(update: AppUpdate, file: File, progress: (Int) -> Unit) {

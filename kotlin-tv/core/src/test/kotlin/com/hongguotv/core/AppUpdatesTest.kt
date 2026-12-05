@@ -26,6 +26,7 @@ class AppUpdatesTest {
         try { block(File(dir, "update.apk")) } finally { dir.deleteRecursively() }
     }
     private fun repository(
+        channel: UpdateChannel = UpdateChannel.OFFICIAL,
         route: () -> AppUpdateRoute = { AppUpdateRoute.AUTOMATIC },
         reply: (String) -> ByteArray,
     ): AppUpdateRepository = AppUpdateRepository(
@@ -34,6 +35,7 @@ class AppUpdatesTest {
                 .code(200).message("OK").body(reply(chain.request().url.toString()).toResponseBody()).build()
         }.build(),
         route = route,
+        channel = channel,
     )
 
     private fun automaticUrls(origin: String) =
@@ -199,5 +201,43 @@ class AppUpdatesTest {
     @Test fun cacheMustStillMatchExpectedContent() = withFile { file ->
         file.writeBytes(bytes); assertTrue(UpdateFiles.verify(file, update()))
         file.writeBytes(ByteArray(bytes.size)); assertFalse(UpdateFiles.verify(file, update()))
+    }
+
+    private fun perfJson() = json().put("packageName", "com.hongguotv.nativeapp.perf")
+        .put("versionCode", 1002).put("versionName", "0.16.30.2-perf").put("minSdk", 23).put("tag", "perf-v0.16.30.2")
+        .also { it.getJSONObject("apk").put("name", "hongguotv-perf-0.16.30.2-universal.apk") }
+
+    @Test fun perfBuildChecksTheForkAndOnlyAcceptsItsOwnPackage() {
+        assertEquals(UpdateChannel.PERF, UpdateChannel.forPackage("com.hongguotv.nativeapp.perf"))
+        assertEquals(UpdateChannel.OFFICIAL, UpdateChannel.forPackage("com.hongguotv.nativeapp"))
+        val perf = AppUpdate.parse(perfJson().toString(), 30, UpdateChannel.PERF)
+        assertEquals(23, perf.minSdk)
+        assertEquals("https://github.com/jackPanyj/hongguoTV/releases/download/perf-v0.16.30.2/" +
+            "hongguotv-perf-0.16.30.2-universal.apk", perf.downloadUrl)
+        // The official manifest must never install over the perf build, nor the other way round.
+        assertThrows(IllegalArgumentException::class.java) { AppUpdate.parse(json().toString(), 30, UpdateChannel.PERF) }
+        assertThrows(IllegalArgumentException::class.java) { AppUpdate.parse(perfJson().toString(), 30) }
+        // A perf manifest pointing at official-style tags or files is rejected.
+        assertThrows(IllegalArgumentException::class.java) {
+            AppUpdate.parse(perfJson().put("tag", "kotlin-v0.16.30").toString(), 30, UpdateChannel.PERF)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AppUpdate.parse(perfJson().also { it.getJSONObject("apk").put("name", "hongguotv-perf-0.16.30.2-arm64-v8a.apk") }
+                .toString(), 30, UpdateChannel.PERF)
+        }
+    }
+
+    @Test fun perfRepositoryFetchesForkMetadataAndApk() = withFile { file ->
+        val urls = mutableListOf<String>()
+        val forkMetadata = "https://github.com/jackPanyj/hongguoTV/releases/latest/download/update.json"
+        val repo = repository(UpdateChannel.PERF, { AppUpdateRoute.GITHUB }) { url ->
+            urls += url
+            if (url == forkMetadata) perfJson().toString().toByteArray() else bytes
+        }
+        val update = repo.latest()
+        assertEquals(UpdateChannel.PERF, update.channel)
+        repo.download(update, file) {}
+        assertEquals(listOf(forkMetadata, update.downloadUrl), urls)
+        assertTrue(UpdateFiles.verify(file, update))
     }
 }
