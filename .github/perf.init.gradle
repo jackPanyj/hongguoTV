@@ -1,0 +1,15 @@
+// Used by .github/workflows/perf-release.yml and local builds: give the self-signed release its own package so it installs next to the
+// official app (different signature) and the debug build.
+allprojects {
+    plugins.withId('com.android.application') {
+        android {
+            buildTypes {
+                release {
+                    applicationIdSuffix '.perf'
+                    versionNameSuffix '-perf'
+                    manifestPlaceholders.appLabel = '红果TV优化版'
+                }
+            }
+        }
+    }
+}

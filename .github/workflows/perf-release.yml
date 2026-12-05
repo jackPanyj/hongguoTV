@@ -1,0 +1,96 @@
+name: Publish 红果TV优化版 (perf) APK
+# Fork-only release of the low-end-TV build (package com.hongguotv.nativeapp.perf, label 红果TV优化版).
+# Push a tag like perf-v0.16.30.1 to build, test, sign and publish a GitHub release.
+# Run it by hand (workflow_dispatch) to get the signed APKs as a build artifact without releasing.
+on:
+  push:
+    tags: ['perf-v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: perf-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'jackPanyj/hongguoTV'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Version from tag
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#perf-v}"
+          else
+            version="$(sed -n 's/.*versionName = .*?: "\([^"]*\)".*/\1/p' kotlin-tv/app/build.gradle.kts).dev${GITHUB_RUN_NUMBER}"
+          fi
+          [[ "$version" =~ ^[0-9][0-9A-Za-z.+-]*$ ]] || { echo "::error::Bad version '$version'"; exit 1; }
+          # Above the official 51 and rising with every run, so each release installs over the last.
+          echo "HONGGUOTV_VERSION_NAME=$version" >> "$GITHUB_ENV"
+          echo "HONGGUOTV_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+      - name: Signing key
+        env:
+          PERF_KEYSTORE_B64: ${{ secrets.PERF_KEYSTORE_B64 }}
+          PERF_STORE_PASSWORD: ${{ secrets.PERF_STORE_PASSWORD }}
+          PERF_KEY_ALIAS: ${{ secrets.PERF_KEY_ALIAS }}
+          PERF_KEY_PASSWORD: ${{ secrets.PERF_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in PERF_KEYSTORE_B64 PERF_STORE_PASSWORD PERF_KEY_ALIAS PERF_KEY_PASSWORD; do
+            [[ -n "${!name}" ]] || { echo "::error::Missing secret $name (no debug-signing fallback)"; exit 1; }
+          done
+          umask 077
+          printf '%s' "$PERF_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/perf.jks"
+          test -s "$RUNNER_TEMP/perf.jks"
+          echo "HONGGUOTV_KEYSTORE=$RUNNER_TEMP/perf.jks" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006'
+      - name: Test and build signed APKs
+        working-directory: kotlin-tv
+        env:
+          HONGGUOTV_STORE_PASSWORD: ${{ secrets.PERF_STORE_PASSWORD }}
+          HONGGUOTV_KEY_ALIAS: ${{ secrets.PERF_KEY_ALIAS }}
+          HONGGUOTV_KEY_PASSWORD: ${{ secrets.PERF_KEY_PASSWORD }}
+        run: ./gradlew -I ../.github/perf.init.gradle :core:test :app:testDebugUnitTest :app:assembleRelease --console=plain
+      - name: Collect APKs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/dist"; mkdir -p "$out"
+          apks=kotlin-tv/app/build/platform/outputs/apk/release
+          v="$HONGGUOTV_VERSION_NAME"
+          cp "$apks/app-armeabi-v7a-release.apk" "$out/hongguotv-perf-$v-arm32-v7a.apk"
+          cp "$apks/app-arm64-v8a-release.apk" "$out/hongguotv-perf-$v-arm64-v8a.apk"
+          cp "$apks/app-universal-release.apk" "$out/hongguotv-perf-$v-universal.apk"
+          (cd "$out" && sha256sum *.apk > SHA256SUMS)
+          echo "DIST=$out" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: hongguotv-perf-${{ env.HONGGUOTV_VERSION_NAME }}
+          path: ${{ env.DIST }}
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          v="$HONGGUOTV_VERSION_NAME"
+          notes="$(printf '%s\n\n%s' \
+            '红果TV优化版：低配电视（32 位、小内存）优化 + 苹果风格界面。包名 com.hongguotv.nativeapp.perf，可与官方版同时安装。' \
+            '多数电视选 arm32-v7a；64 位盒子选 arm64-v8a；不确定就用 universal。SHA256SUMS 用于校验。')"
+          gh release create "$GITHUB_REF_NAME" "$DIST"/* -R "$GITHUB_REPOSITORY" \
+            --title "红果TV优化版 $v" --notes "$notes" --generate-notes
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/perf.jks"
