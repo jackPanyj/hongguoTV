@@ -23,19 +23,20 @@ internal class HomeFeedScreen(
     private val state: DramaFeedState,
     private val nav: List<View>,
     private val watch: (Series) -> Unit,
-    private val favorite: (Series, View) -> Unit,
-    private val favoriteLabel: (String) -> String,
     private val backend: FeedBackend,
     private val playback: TrialPlayback,
     private val autoPreview: Boolean = true,
     private val backgroundBusy: () -> Boolean = { false },
     private val loadCover: (ImageView, String) -> Unit = { _, _ -> },
-    private val related: (Series, View) -> Unit = { _, _ -> },
     private val autoNext: Boolean = true,
     private val restoreProgress: (String) -> WatchProgress? = { null },
     private val saveProgress: (WatchProgress, Int, Boolean) -> Unit = { _, _, _ -> },
     private val decoderMode: (String) -> VideoDecoderMode = { VideoDecoderMode.AUTOMATIC },
     private val autoQualityDowngrade: Boolean = true,
+    /** Blurred page backdrop for a series; null result = not ready yet (asked again when the cover lands). */
+    private val backdrop: ((Series, (android.graphics.drawable.Drawable?) -> Unit) -> Cancellable)? = null,
+    /** True while focus is inside the feed: the page then hides the navigation rail and goes full screen. */
+    private val immersive: (Boolean) -> Unit = {},
 ) : LinearLayout(activity), Closeable {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newFixedThreadPool(2)
@@ -91,54 +92,82 @@ internal class HomeFeedScreen(
     private var lastPlaybackError: androidx.media3.common.PlaybackException? = null
     private var healTarget: String? = null
     private var healAttempts = 0
-    private val stage = object : FrameLayout(activity), HandlesHorizontalKeys {}
-    private val hero = FrameLayout(activity)
-    private var heroRing: android.graphics.drawable.Drawable? = null
-    private val poster = ImageView(activity).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setBackgroundColor(Color.BLACK) }
-    private var slideDirection = 1
-    private val positionLabel = label("正在发现好剧", 12f, TvStyle.muted)
-    private lateinit var relatedButton: TextView
-    private var describedId: String? = null
-    private val relatedCounts = linkedMapOf<String, Pair<Int, Int>>()
-    private var relatedProbe: Runnable? = null
-    private var relatedScope: RequestScope? = null
-    private var relatedJob: java.util.concurrent.Future<*>? = null
-
-    private fun probeRelated(series: Series?) {
-        relatedProbe?.let(main::removeCallbacks)
-        relatedScope?.cancel()
-        relatedJob?.cancel(true)
-        if (series == null || relatedCounts.containsKey(series.id)) return
-        relatedProbe = Runnable {
-            if (closed || !active || state.current?.id != series.id) return@Runnable
-            val requestScope = RequestScope()
-            relatedScope = requestScope
-            relatedJob = worker.submit {
-                val rows = runCatching { requestScope.run { backend.related(series) } }.getOrNull()
-                main.post {
-                    if (!closed && active && state.current?.id == series.id && relatedScope === requestScope && rows != null) {
-                        relatedCounts[series.id] = rows.size to rows.count { it.upcoming }
-                        while (relatedCounts.size > 12) relatedCounts.remove(relatedCounts.keys.first())
-                        paintActions()
-                    }
-                }
-            }
-        }.also { main.postDelayed(it, 1000) }
+    private val stage = object : FrameLayout(activity), HandlesHorizontalKeys, HandlesVerticalKeys {}
+    private val types = LinearLayout(activity).apply { clipToPadding = false }
+    private var immersed = false
+    private var chromeShown = true
+    private val hideChrome = Runnable { if (canHideChrome()) setChrome(false) }
+    private val focusWatch = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { _, now ->
+        val inside = now != null && contains(now)
+        if (inside != immersed) {
+            immersed = inside
+            immersive(inside)
+        }
+        if (inside && now === stage) showChrome() else {
+            main.removeCallbacks(hideChrome)
+            setChrome(true)
+        }
     }
+
+    private fun contains(view: View): Boolean {
+        var at: Any? = view
+        while (at is View) {
+            if (at === this) return true
+            at = at.parent
+        }
+        return false
+    }
+
+    /** Categories and story fade out while a drama plays full screen, and come back on any intent to act. */
+    private fun canHideChrome() = !closed && immersed && stage.hasFocus() && playbackReady &&
+        !state.userPaused && !state.ended && !failed && !loading && !buffering
+
+    private fun showChrome() {
+        setChrome(true)
+        scheduleChromeHide()
+    }
+
+    private fun scheduleChromeHide() {
+        main.removeCallbacks(hideChrome)
+        main.postDelayed(hideChrome, CHROME_HIDE_MS)
+    }
+
+    private fun setChrome(on: Boolean) {
+        if (on == chromeShown) return
+        chromeShown = on
+        listOf<View>(types, info).forEach { view ->
+            view.animate().cancel()
+            if (on) {
+                view.visibility = View.VISIBLE
+                view.animate().alpha(1f).setDuration(180).start()
+            } else view.animate().alpha(0f).setDuration(260).withEndAction {
+                if (!chromeShown) view.visibility = View.INVISIBLE
+            }.start()
+        }
+    }
+
+    private fun overlayPanel() = TvStyle.shape(activity, (0xE0 shl 24) or (TvStyle.background and 0x00FFFFFF), radius = 20)
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnGlobalFocusChangeListener(focusWatch)
+    }
+
+    override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnGlobalFocusChangeListener(focusWatch)
+        main.removeCallbacks(hideChrome)
+        super.onDetachedFromWindow()
+    }
+    private var backdropRequest: Cancellable? = null
+    private var backdropMissed: String? = null
+    private val hero = FrameLayout(activity)
+    private val poster = CoverImageView(activity).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+    private var slideDirection = 1
+    private var describedId: String? = null
     private val title = label("发现下一部好剧", 25f)
     private val meta = label("随心看", 13f, TvVisual.accent)
-    private val intro = label("左右换剧，当前作品自动连播。", 15f, TvStyle.muted)
     private val status = label("正在准备热门作品…", 15f)
-    private val tag = label("热门发现", 12f, TvVisual.accent)
     private val info = LinearLayout(activity).apply { orientation = VERTICAL; gravity = Gravity.CENTER_VERTICAL }
-    private val actions = LinearLayout(activity).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        clipChildren = false
-        clipToPadding = false
-    }
-    private val buttons = mutableListOf<TextView>()
-    private val watchButton: TextView
-    private lateinit var favoriteButton: TextView
     private val recommendButton: TextView
     private val comicButton: TextView
     private val realButton: TextView
@@ -164,11 +193,8 @@ internal class HomeFeedScreen(
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-            }
-            minHeight = dp(44)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            minHeight = dp(40)
+            setPadding(dp(14), 0, dp(14), 0)
             paintButton(this)
             TvFocus.apply(this, FocusKind.BUTTON) { paintButton(this) }
             setOnClickListener { action() }
@@ -184,8 +210,7 @@ internal class HomeFeedScreen(
     init {
         orientation = VERTICAL
         stage.id = View.generateViewId()
-        // Room for the first capsule's 1.06 focus scale at the left edge.
-        val types = LinearLayout(activity).apply { clipToPadding = false; setPadding(dp(5), 0, 0, 0) }
+        poster.onImage = { if (backdropMissed != null && backdropMissed == state.current?.id) requestBackdrop(state.current) }
         recommendButton =
             button("推荐") {
                 if (!state.recommendation) {
@@ -211,152 +236,96 @@ internal class HomeFeedScreen(
             }
         val typeChoices = listOf(recommendButton, comicButton, realButton, refresh)
         typeChoices.forEachIndexed { i, b ->
-            types.addView(
-                b,
-                lp(0, dp(40)).apply {
-                    weight = 1f
-                    rightMargin = dp(8)
-                },
-            )
+            types.addView(b, lp(-2, dp(40)).apply { if (i < typeChoices.lastIndex) rightMargin = dp(8) })
             b.nextFocusUpId = b.id
             b.nextFocusDownId = stage.id
-            b.nextFocusLeftId = typeChoices.getOrNull(i - 1)?.id ?: b.id
+            b.nextFocusLeftId = typeChoices.getOrNull(i - 1)?.id ?: stage.id
             b.nextFocusRightId = typeChoices.getOrNull(i + 1)?.id ?: b.id
         }
-        addView(types, lp(-1, dp(48)))
-        val carousel = FrameLayout(activity).apply { clipChildren = false; clipToPadding = false }
-        hero.background = TvVisual.panel(activity)
-        hero.clipToOutline = true
-        hero.elevation = 0f
-        hero.setPadding(dp(2), dp(2), dp(2), dp(2))
-        val body = LinearLayout(activity).apply {
-            orientation = VERTICAL
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            // The action capsules scale 1.06 into this padding; the hero's outline still clips.
-            clipChildren = false
-            clipToPadding = false
-        }
-        hero.addView(body, FrameLayout.LayoutParams(-1, -1))
-        tag.setPadding(0, dp(5), 0, dp(8))
-        tag.background = null
-
-        val content = LinearLayout(activity).apply { setPadding(0, 0, 0, 0) }
+        types.gravity = Gravity.CENTER_VERTICAL
+        types.setPadding(dp(8), dp(6), dp(8), dp(6))
+        types.background = overlayPanel()
+        // Immersive: the video fills the whole page; the categories and the story float over it.
+        hero.clipChildren = false
+        hero.clipToPadding = false
+        val content = FrameLayout(activity).apply { clipChildren = false; clipToPadding = false }
+        hero.addView(content, FrameLayout.LayoutParams(-1, -1))
         stage.isFocusable = true
         stage.isFocusableInTouchMode = true
         stage.isClickable = true
         stage.contentDescription = "左右换剧，确定暂停或继续，下键进入操作"
-        stage.background = TvStyle.shape(activity, Color.BLACK, radius = 7)
-        stage.clipToOutline = true
+        // Transparent around the picture: a vertical drama shows the blurred cover at its sides.
+        stage.background = null
         stage.addView(playback.view, FrameLayout.LayoutParams(-1, -1))
         stage.addView(poster, FrameLayout.LayoutParams(-1, -1))
-        info.addView(tag)
+        // Loading / paused / error notes sit on the picture they describe.
         status.gravity = Gravity.CENTER
-        status.textSize = 12f
-        status.setPadding(dp(8), dp(6), dp(8), dp(6))
-        status.background = TvStyle.shape(activity, Color.argb(215, 11, 15, 21))
-        content.addView(stage, lp(0, -1).apply { weight = 1f })
+        status.textSize = 14f
+        status.setTextColor(Color.WHITE)
+        status.setPadding(dp(14), dp(8), dp(14), dp(8))
+        status.background = TvStyle.shape(activity, Color.argb(200, 0, 0, 0), radius = 999)
+        stage.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            setMargins(dp(12), 0, dp(12), dp(24))
+        })
+        content.addView(stage, FrameLayout.LayoutParams(-1, -1))
+        // Top right, above the story: off a vertical picture, which sits on the left.
+        content.addView(types, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+            setMargins(0, dp(16), dp(24), 0)
+        })
+        // A small caption: which drama, which episode, and the two keys that matter. It fades while playing.
         title.typeface = Typeface.DEFAULT_BOLD
         title.textSize = 22f
-        title.maxLines = 2
+        title.maxLines = 1
         title.ellipsize = TextUtils.TruncateAt.END
+        title.maxWidth = dp(CAPTION_WIDTH_DP)
         info.addView(title)
         meta.maxLines = 1
+        meta.textSize = 14f
+        meta.setTextColor(TvStyle.muted)
         meta.ellipsize = TextUtils.TruncateAt.END
-        meta.setPadding(0, dp(4), 0, dp(4))
+        meta.maxWidth = dp(CAPTION_WIDTH_DP)
+        meta.setPadding(0, dp(6), 0, 0)
         info.addView(meta)
-        intro.maxLines = 2
-        intro.textSize = 14f
-        intro.ellipsize = TextUtils.TruncateAt.END
-        info.addView(intro)
-        info.setPadding(dp(12), dp(10), dp(12), dp(10))
-        info.setBackgroundColor(TvStyle.surface)
-        info.addView(status)
-        content.addView(info, lp(dp(220), -1))
-        body.addView(content, lp(-1, 0).apply { weight = 1f })
-        carousel.addView(hero, FrameLayout.LayoutParams(-1, -1).apply {
-            setMargins(0, dp(8), 0, dp(8))
+        info.addView(label("OK 进入本剧 · ↑ ↓ 换剧", 13f, TvStyle.muted).apply { setPadding(0, dp(10), 0, 0) })
+        info.gravity = Gravity.START
+        info.setPadding(dp(20), dp(14), dp(20), dp(14))
+        info.background = overlayPanel()
+        content.addView(info, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            setMargins(dp(24), dp(16), 0, 0)
         })
-        addView(carousel, lp(-1, 0).apply { weight = 1f })
-        watchButton =
-            button("播放全集") { openCurrent() }
-        favoriteButton =
-            button("账户收藏") {
-                state.current?.let {
-                    state.userPaused = true
-                    playback.pause()
-                    remember(force = true)
-                    paintActions()
-                    favorite(it, favoriteButton)
-                }
-            }
-        relatedButton = button("相关剧集 / 预约") {
-            state.current?.let {
-                state.userPaused = true
-                playback.pause()
-                remember(force = true)
-                paintActions()
-                related(it, relatedButton)
-            }
-        }
-        buttons += listOf(watchButton, favoriteButton, relatedButton)
-        buttons.forEachIndexed { index, b ->
-            actions.addView(
-                b,
-                lp(0, dp(44)).apply {
-                    weight = 1f
-                    if (index < buttons.lastIndex) rightMargin = dp(10)
-                },
-            )
-            b.nextFocusLeftId = buttons.getOrNull(index - 1)?.id ?: b.id
-            b.nextFocusRightId = buttons.getOrNull(index + 1)?.id ?: b.id
-            b.nextFocusUpId = stage.id
-            b.nextFocusDownId = b.id
-        }
-        actions.setPadding(0, dp(10), 0, 0)
-        body.addView(actions)
-        positionLabel.gravity = Gravity.CENTER
-        positionLabel.setPadding(0, 0, 0, 0)
-        addView(positionLabel, lp(-1, dp(24)))
-        addView(label("← →  换剧     OK  暂停 / 继续     ↓  操作     ↑  分类", 12f, TvStyle.muted).apply {
-            gravity = Gravity.CENTER
-        }, lp(-1, dp(24)))
+        addView(hero, lp(-1, 0).apply { weight = 1f })
         stage.nextFocusLeftId = stage.id
         stage.nextFocusRightId = stage.id
-        stage.nextFocusUpId = recommendButton.id
-        stage.nextFocusDownId = watchButton.id
+        stage.nextFocusUpId = stage.id
+        stage.nextFocusDownId = stage.id
         nav.forEach {
             it.nextFocusDownId =
                 (if (state.recommendation) recommendButton
                     else if (state.category == DramaCategory.COMIC) comicButton else realButton)
                     .id
         }
-        // The video panel keeps its picture and text: focus is a 2dp ring over it (POSTER ring),
-        // not a white fill, and it does not scale (a full-height player would overlap the page).
-        // The ring follows the panel's own 16dp clip so its corners are not cut.
-        stage.setOnFocusChangeListener { _, focused ->
-            hero.foreground = if (focused) heroRing ?: TvStyle.posterRing(activity, 16f).also { heroRing = it } else null
-        }
-        stage.setOnClickListener { toggle() }
-        hero.setOnClickListener { toggle() }
+        stage.setOnClickListener { enter() }
         stage.setOnKeyListener { _, key, event ->
             when (key) {
-                KeyEvent.KEYCODE_DPAD_UP -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) recommendButton.requestFocus()
-                    true
-                }
+                // Up / down flip through dramas, like a vertical feed.
+                KeyEvent.KEYCODE_DPAD_UP,
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) showActions()
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+                        move(if (key == KeyEvent.KEYCODE_DPAD_UP) -1 else 1)
                     true
                 }
-                KeyEvent.KEYCODE_DPAD_LEFT,
+                // Left returns to the menu; right reaches the categories.
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) leaveToMenu()
+                    true
+                }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
-                        move(if (key == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                    if (event.action == KeyEvent.ACTION_DOWN) { setChrome(true); currentCategory().requestFocus() }
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER,
                 KeyEvent.KEYCODE_ENTER -> {
-                    if (event.action == KeyEvent.ACTION_UP) toggle()
+                    if (event.action == KeyEvent.ACTION_UP) enter()
                     true
                 }
                 else -> false
@@ -398,6 +367,7 @@ internal class HomeFeedScreen(
                         failed = false
                         status.text = if (state.userPaused) "播放已暂停" else "随心看 · 喜欢就看全集"
                         paintActions()
+                        scheduleChromeHide()
                         prefetchUpcoming()
                     }
                     TrialStatus.ENDED -> finishEpisode()
@@ -481,7 +451,6 @@ internal class HomeFeedScreen(
     fun resume() {
         if (closed || active) return
         active = true
-        probeRelated(state.current)
         main.removeCallbacks(prefetchPoll)
         main.postDelayed(prefetchPoll, 250)
         if (clip != null) {
@@ -504,23 +473,17 @@ internal class HomeFeedScreen(
         playback.suspendPrefetch()
         cancelCatalog()
         main.removeCallbacks(prefetchPoll)
-        relatedProbe?.let(main::removeCallbacks)
-        relatedScope?.cancel()
-        relatedJob?.cancel(true)
         playback.pause()
         cancelRequest()
         cancelPrefetch()
         paintActions()
     }
 
+    /** Back from the categories returns to the picture; from the picture it leaves to the menu (caller). */
     fun back(): Boolean {
-        if (!actions.hasFocus()) return false
+        if (!types.hasFocus()) return false
         stage.requestFocus()
         return true
-    }
-
-    fun refreshAccountLabel() {
-        if (!closed) paintActions()
     }
 
     fun currentPlayback(seriesId: String): TrialClip? {
@@ -532,62 +495,70 @@ internal class HomeFeedScreen(
         state.current?.let { remember(force = true); pause(); watch(it) }
     }
 
-    // 下键将焦点移到主卡底部操作栏。
-    private fun showActions() {
-        actions.visibility = View.VISIBLE
-        paintActions()
-        (if (watchButton.isEnabled) watchButton else stage).requestFocus()
+    /**
+     * OK opens the drama that is playing. When nothing is playing (autoplay off, ended, failed or
+     * waiting to retry) OK first starts or retries the preview, so it can still be watched here.
+     */
+    private fun enter() {
+        if (failed || trialRecovery != null || state.current == null || state.userPaused || state.ended) toggle()
+        else openCurrent()
     }
 
+    private fun leaveToMenu() {
+        main.removeCallbacks(hideChrome)
+        setChrome(true)
+        if (immersed) { immersed = false; immersive(false) }
+        nav.firstOrNull()?.requestFocus()
+    }
+
+    private fun currentCategory() =
+        if (state.recommendation) recommendButton else if (state.category == DramaCategory.COMIC) comicButton else realButton
+
     private fun paintActions() {
-        val primaryAction =
-            when {
-                trialRecovery != null -> "立即重试播放"
-                loading -> "正在准备播放…"
-                failed || state.current == null -> "重试播放"
-                state.ended -> "重新播放"
-                state.userPaused -> "继续播放"
-                else -> "暂停播放"
-            }
-        stage.contentDescription = "左右换剧，下键进入操作，确定$primaryAction"
-        watchButton.isEnabled = state.current != null
-        favoriteButton.isEnabled = state.current != null
-        val relatedCount = state.current?.id?.let { relatedCounts[it] }
-        relatedButton.isEnabled = state.current != null && relatedCount?.first != 0
-        relatedButton.text = when {
-            relatedCount == null -> "相关剧集 / 预约"
-            relatedCount.first == 0 -> "暂无相关剧集"
-            relatedCount.second > 0 -> "相关 ${relatedCount.first} 部 · 可预约 ${relatedCount.second} 部"
-            else -> "相关剧集 ${relatedCount.first} 部"
+        val ok = when {
+            failed || trialRecovery != null || state.current == null -> "重试播放"
+            state.userPaused || state.ended -> "播放"
+            else -> "进入本剧"
         }
-        if (!relatedButton.isEnabled && relatedButton.hasFocus()) watchButton.requestFocus()
-        favoriteButton.text = state.current?.let { favoriteLabel(it.id) } ?: "账户收藏"
+        stage.contentDescription = "上下换剧，确定$ok，左键返回菜单，右键选择分类"
         recommendButton.isSelected = state.recommendation
         comicButton.isSelected = !state.recommendation && state.category == DramaCategory.COMIC
         realButton.isSelected = !state.recommendation && state.category == DramaCategory.REAL
         paintButton(recommendButton)
         paintButton(comicButton)
         paintButton(realButton)
-        info.visibility = View.VISIBLE
-        tag.visibility = info.visibility
         stage.keepScreenOn = active && clip != null && !state.userPaused && !state.ended && !failed
+    }
+
+    /** The page keeps the previous blur until the next one is ready, so switching never flashes. */
+    private fun requestBackdrop(series: Series?) {
+        backdropRequest?.cancel()
+        backdropRequest = null
+        backdropMissed = null
+        val source = backdrop ?: return
+        if (series == null) return
+        backdropRequest = source(series) { drawable ->
+            if (!closed && state.current?.id == series.id) {
+                if (drawable != null) background = drawable else backdropMissed = series.id
+            }
+        }
     }
 
     private fun describe() {
         val series = state.current
         if (describedId != series?.id) {
             describedId = series?.id
-            probeRelated(series)
+            requestBackdrop(series)
+            showChrome()
             poster.setImageDrawable(null)
             poster.visibility = View.VISIBLE
             series?.cover?.takeIf(String::isNotBlank)?.let { loadCover(poster, it) }
-            hero.animate().cancel()
-            hero.alpha = .75f
-            hero.translationX = dp(24).toFloat() * slideDirection
-            hero.animate().alpha(1f).translationX(0f).setDuration(240).start()
+            // The story slides in; the full-screen picture itself stays put.
+            info.animate().cancel()
+            info.translationX = dp(24).toFloat() * slideDirection
+            info.animate().translationX(0f).setDuration(240).start()
         }
         ensureNextWorks()
-        positionLabel.text = if (series == null) "正在发现好剧" else "第 ${state.index + 1} 部 · 左右换剧 · ${if (autoNext) "自动连播下一集" else "播完本集停止"}"
         title.text = series?.title ?: "发现下一部好剧"
         meta.text =
             if (series == null) "随心看"
@@ -595,9 +566,6 @@ internal class HomeFeedScreen(
                 listOf("第 ${state.episodeIndex + 1} 集", series.badge, series.tags)
                     .filter(String::isNotBlank)
                     .joinToString(" · ")
-        intro.text =
-            series?.description?.ifBlank { "当前剧集自动连续播放，左右切换其他作品。" } ?: "选择漫剧或真人剧，左右换一部，找到想追的故事。"
-        tag.text = if (state.recommendation) "推荐 · 随心看" else "${state.category.label}推荐 · 随心看"
         paintActions()
     }
 
@@ -908,7 +876,6 @@ internal class HomeFeedScreen(
         val series = next.detail.series
         val tags = series.tags.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
         meta.text = "第 ${next.trialEpisodeIndex} 集 · 共 ${next.episodeCount} 集$tags"
-        if (series.description.isNotBlank()) intro.text = series.description
         val autoplay = active && !state.userPaused && !state.ended
         playback.setCurrentIndex(state.offset + state.index)
         if (!playback.select(next, state.position, autoplay)) {
@@ -1174,6 +1141,7 @@ internal class HomeFeedScreen(
     }
 
     private fun toggle() {
+        showChrome()
         if (loading && trialRecovery == null) return
         // 倒计时期间允许主动立即重试；取消旧定时任务，避免随后再次重复读取。
         if (trialRecovery != null) cancelRequest()
@@ -1218,14 +1186,13 @@ internal class HomeFeedScreen(
         closed = true
         cancelCatalog()
         main.removeCallbacks(prefetchPoll)
-        relatedProbe?.let(main::removeCallbacks)
-        relatedScope?.cancel()
-        relatedJob?.cancel(true)
+        backdropRequest?.cancel()
+        backdropRequest = null
+        main.removeCallbacks(hideChrome)
+        if (immersed) { immersed = false; immersive(false) }
         clearCurrent()
         clearCache()
         active = false
-        info.visibility = View.VISIBLE
-        tag.visibility = info.visibility
         stage.keepScreenOn = false
         playback.release()
         backend.close()
@@ -1233,3 +1200,6 @@ internal class HomeFeedScreen(
         catalogWorker.shutdownNow()
     }
 }
+
+private const val CHROME_HIDE_MS = 5000L
+private const val CAPTION_WIDTH_DP = 300

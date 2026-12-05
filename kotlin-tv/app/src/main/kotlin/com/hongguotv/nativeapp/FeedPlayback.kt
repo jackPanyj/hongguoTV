@@ -504,6 +504,9 @@ internal class Media3TrialPlayback(
             }
             setKeepContentOnPlayerReset(true)
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+            // The feed is full screen: around a vertical picture the page's blurred cover shows through.
+            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             this.player = this@Media3TrialPlayback.player
         }
 

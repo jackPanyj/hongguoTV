@@ -12,6 +12,9 @@ import android.widget.TextView
 
 internal interface HandlesHorizontalKeys
 
+/** Content that routes UP/DOWN itself (its targets may be hidden overlays the rail's search cannot see). */
+internal interface HandlesVerticalKeys
+
 /** Fixed navigation rail. Content geometry never changes when the rail gains focus. */
 internal class CatalogShell(
     context: Context,
@@ -134,7 +137,16 @@ internal class CatalogShell(
 
     fun clearBody() {
         remembered = null
+        immersive(false)
         body.removeAllViews()
+    }
+
+    /** Full-screen content (随心看 while its video has focus): the rail and the page margins step aside. */
+    fun immersive(on: Boolean) {
+        val gone = if (on) GONE else VISIBLE
+        if (rail.visibility == gone) return
+        rail.visibility = gone
+        if (on) body.setPadding(0, 0, 0, 0) else body.setPadding(dp(24), dp(18), dp(24), dp(16))
     }
 
     private fun inContent(view: View?): Boolean {
@@ -173,7 +185,7 @@ internal class CatalogShell(
         // geometry and stale nextFocus IDs. At the top, provide a direct route home.
         val vertical = event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
         if (event.action == KeyEvent.ACTION_DOWN && vertical && inContent(focused) &&
-            focused !is android.widget.AbsListView) {
+            focused !is android.widget.AbsListView && focused !is HandlesVerticalKeys) {
             val direction = if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) FOCUS_UP else FOCUS_DOWN
             val next = focused?.focusSearch(direction)
             if (next == null || next === focused || !inContent(next)) {
@@ -194,7 +206,8 @@ internal class CatalogShell(
             }
         }
         val handled = super.dispatchKeyEvent(event)
-        if (event.action == KeyEvent.ACTION_DOWN && vertical && inContent(focused) && !inContent(findFocus())) {
+        if (event.action == KeyEvent.ACTION_DOWN && vertical && inContent(focused) && focused !is HandlesVerticalKeys &&
+            !inContent(findFocus())) {
             focused?.requestFocus()
             return true
         }

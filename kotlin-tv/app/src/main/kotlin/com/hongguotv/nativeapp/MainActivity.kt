@@ -728,7 +728,6 @@ class MainActivity : Activity() {
                 homeFeedIdentity = cloudAccount.recommendationIdentity
                 if (homeFeed != null || (screen == "catalog" && tab == 8 && library.isLoaded)) showCatalog()
             }
-            homeFeed?.refreshAccountLabel()
             relatedSection?.refreshLabels()
             detail?.series?.let { paintDetailFavorite(it.id) }
             if (
@@ -1211,16 +1210,6 @@ class MainActivity : Activity() {
                     homeFeedState,
                     listOf(nav[8]),
                     { openDetail(it, resume = true, fromHome = true) },
-                    { series, anchor ->
-                        if (cloudAccount.signedIn) accountFavoriteAction(series, anchor)
-                        else {
-                            library.toggle(series)
-                            homeFeed?.refreshAccountLabel()
-                            Toast.makeText(this, if (library.favorite(series.id)) "已加入本机收藏" else "已取消本机收藏", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    { id -> if (cloudAccount.signedIn) cloudAccount.favoriteActionLabel(id)
-                        else if (library.favorite(id)) "已收藏 · 本机" else "加入本机收藏" },
                     PublicFeedBackend(
                         playbackMaxQuality(),
                         account = cloudAccount.recommendationCredentials(),
@@ -1237,7 +1226,14 @@ class MainActivity : Activity() {
                     decoderMode = ::decoderMode,
                     backgroundBusy = { gradualPreloader?.busy == true },
                     loadCover = ::loadCover,
-                    related = ::showHomeRelated,
+                    immersive = { on -> catalogShell?.immersive(on) },
+                    backdrop = { series, done ->
+                        val cover = series.cover
+                        if (cover.isBlank() || heroWorker.isShutdown) { done(null); Cancellable {} }
+                        else heroBackdrops.request(blurKey(series.id), cachedBlurSource(cover, dp(150), dp(214))) { small ->
+                            done(small?.let { detailBackdropDrawable(this, it) })
+                        }
+                    },
                     autoNext = library.autoNext,
                     restoreProgress = library::progress,
                     saveProgress = { progress, count, force ->
@@ -2079,40 +2075,6 @@ class MainActivity : Activity() {
         if (row.online) return false
         tvTools.info(series.title, reservationDescription(row) + "\n上线后可在「已上线」中打开观看。", anchor)
         return true
-    }
-
-    /** Homepage overlay reuses the account reservation flow without changing detail pages. */
-    private fun showHomeRelated(series: Series, anchor: View) {
-        fun stillCurrent() = screen == "catalog" && tab == 8 && homeFeedState.current?.id == series.id
-        Toast.makeText(this, "正在读取相关作品…", Toast.LENGTH_SHORT).show()
-        work(
-            { RelatedWorks.ordered(series, repository.related(series.id)) },
-            { rows ->
-                if (stillCurrent()) {
-                    if (rows.isEmpty()) tvTools.info("相关剧集", "暂无相关剧集或可预约作品", anchor)
-                    else tvTools.choose(
-                        "${series.title} · 相关剧集",
-                        rows.map { "${it.series.title} · ${if (it.upcoming) cloudAccount.reservationLabel(it) else "查看剧集"}" },
-                        anchor,
-                        { index ->
-                            val chosen = rows[index]
-                            if (!chosen.upcoming) openDetail(chosen.series, false)
-                            else if (!cloudAccount.signedIn) cloudAccount.show()
-                            else {
-                                val accountScope = cloudAccount.historyScope
-                                cloudAccount.reserve(chosen) { message ->
-                                    if (stillCurrent() && accountScope == cloudAccount.historyScope)
-                                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        },
-                        covers = rows.map { it.series.cover },
-                        loadCover = ::loadCover,
-                    )
-                }
-            },
-            { if (stillCurrent()) tvTools.choose("相关剧集读取失败", listOf("重试"), anchor, { showHomeRelated(series, anchor) }) },
-        )
     }
 
     private fun reservationDescription(row: CloudReservation): String {
@@ -5877,6 +5839,7 @@ class MainActivity : Activity() {
         }
         if (screen == "catalog" && tab == 8 && !nav[8].hasFocus()) {
             if (homeFeed?.back() == true) return
+            catalogShell?.immersive(false)
             nav[8].requestFocus()
             return
         }

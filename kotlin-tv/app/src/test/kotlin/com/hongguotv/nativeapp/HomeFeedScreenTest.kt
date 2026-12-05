@@ -36,12 +36,12 @@ class HomeFeedScreenTest {
             assertEquals(12_345L, f.player.saved)
             assertTrue(f.player.playing)
             f.player.status?.invoke(TrialStatus.READY)
-            f.clickStage()
+            f.togglePause()
             f.player.onSoftwareOverload?.invoke()
             pump(f.screen)
             assertFalse(f.player.playing)
             assertEquals("A queued overload cannot interrupt a user pause", 1, reductions)
-            f.clickStage()
+            f.togglePause()
             f.player.onSoftwareOverload?.invoke()
             pump(f.screen)
             assertEquals(2, reductions)
@@ -72,7 +72,7 @@ class HomeFeedScreenTest {
         TrialRecoveryFixture { _, _ -> null }.use { f ->
             f.player.status?.invoke(TrialStatus.READY)
             f.player.saved = 12_345L
-            f.clickStage()
+            f.togglePause()
             assertFalse(f.player.playing)
             val original = get(f.screen, "clip") as TrialClip
             val reads = f.reads()
@@ -103,8 +103,7 @@ class HomeFeedScreenTest {
             episodeIndex = 1
         }
         val player = Playback(activity, prefetchEnabled = false)
-        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, { _, _ -> },
-            { "收藏" }, Backend(), player)
+        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, Backend(), player)
         try {
             activity.setContentView(screen); screen.start(true, false); pump(screen)
             player.status?.invoke(TrialStatus.READY)
@@ -140,8 +139,7 @@ class HomeFeedScreenTest {
         val activity = controller.get()
         val state = DramaFeedState().apply { append(CatalogPage(listOf(Series("1", "第一部")), false), 1) }
         val player = Playback(activity, prefetchEnabled = false)
-        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, { _, _ -> },
-            { "收藏" }, Backend(), player)
+        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, Backend(), player)
         try {
             activity.setContentView(screen); screen.start(true, false); pump(screen)
             player.status?.invoke(TrialStatus.BUFFERING)
@@ -171,8 +169,7 @@ class HomeFeedScreenTest {
         val activity = controller.get()
         val state = DramaFeedState().apply { append(CatalogPage(listOf(Series("1", "第一部")), false), 1) }
         val player = Playback(activity, prefetchEnabled = false)
-        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, { _, _ -> },
-            { "收藏" }, Backend(), player)
+        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, Backend(), player)
         try {
             activity.setContentView(screen); screen.start(true, false); pump(screen)
             player.status?.invoke(TrialStatus.BUFFERING)
@@ -197,13 +194,12 @@ class HomeFeedScreenTest {
             }
         }
         val player = Playback(activity.get(), prefetchEnabled = false)
-        val screen = HomeFeedScreen(activity.get(), state, listOf(TextView(activity.get())), {}, { _, _ -> },
-            { "收藏" }, backend, player)
+        val screen = HomeFeedScreen(activity.get(), state, listOf(TextView(activity.get())), {}, backend, player)
         try {
             activity.get().setContentView(screen); screen.start(true, false); pump(screen)
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             val stage = get(screen, "stage") as View
-            repeat(3) { stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)) }
+            repeat(3) { stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)) }
             assertEquals("1", state.current?.id)
             assertEquals(View.VISIBLE, (get(screen, "info") as View).visibility)
             assertEquals("1", player.loaded)
@@ -228,13 +224,12 @@ class HomeFeedScreenTest {
                 return CatalogPage((3..10).map { Series("$it", "作品$it") }, true)
             }
         }
-        val screen = HomeFeedScreen(activity.get(), state, listOf(TextView(activity.get())), {}, { _, _ -> },
-            { "收藏" }, backend, Playback(activity.get(), prefetchEnabled = false))
+        val screen = HomeFeedScreen(activity.get(), state, listOf(TextView(activity.get())), {}, backend, Playback(activity.get(), prefetchEnabled = false))
         try {
             activity.get().setContentView(screen); screen.start(true, false); pump(screen)
             val stage = get(screen, "stage") as View
-            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
-            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
+            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
+            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))
             pump(screen)
             assertEquals("1", state.current?.id)
             release.countDown()
@@ -253,8 +248,7 @@ class HomeFeedScreenTest {
                 CatalogPage((2..9).map { Series("$it", "作品$it") }, false)
             override fun prepare(detail: Detail): TrialClip = throw java.io.IOException("视频暂不可用")
         }
-        val screen = HomeFeedScreen(activity.get(), state, listOf(TextView(activity.get())), {}, { _, _ -> },
-            { "收藏" }, backend, Playback(activity.get(), prefetchEnabled = false))
+        val screen = HomeFeedScreen(activity.get(), state, listOf(TextView(activity.get())), {}, backend, Playback(activity.get(), prefetchEnabled = false))
         try {
             activity.get().setContentView(screen); screen.start(true, false); pump(screen)
             (get(screen, "catalogJob") as? Future<*>)?.get(5, TimeUnit.SECONDS)
@@ -272,7 +266,7 @@ class HomeFeedScreenTest {
         val backend = Backend(4)
         val player = Playback(activity)
         val screen = HomeFeedScreen(activity, DramaFeedState(), listOf(TextView(activity)), {},
-            { _, _ -> }, { "收藏" }, backend, player)
+            backend, player)
         try {
             activity.setContentView(screen); screen.start(true, false); pump(screen)
             player.totalDuration = 60000; player.saved = 54000
@@ -317,7 +311,7 @@ class HomeFeedScreenTest {
         }
         val player = Playback(activity, prefetchEnabled = false)
         val screen = HomeFeedScreen(activity, DramaFeedState(), listOf(TextView(activity)), {},
-            { _, _ -> }, { "收藏" }, backend, player)
+            backend, player)
         try {
             activity.setContentView(screen); screen.start(true, false); pump(screen)
             val previous = get(screen, "clip") as TrialClip
@@ -352,7 +346,7 @@ class HomeFeedScreenTest {
         var saves = 0
         lateinit var screen: HomeFeedScreen
         screen = HomeFeedScreen(activity, DramaFeedState(), listOf(TextView(activity)), {},
-            { _, _ -> }, { "收藏" }, Backend(), player,
+            Backend(), player,
             saveProgress = { _, _, _ -> saves++; screen.close() })
         try {
             activity.setContentView(screen)
@@ -368,12 +362,12 @@ class HomeFeedScreenTest {
     }
 
     // GradientDrawable.getColor() needs API 24.
-    @Test @Config(sdk = [26]) fun categoryAndActionCapsulesStayReadableAndTheStageKeepsItsPicture() {
+    @Test @Config(sdk = [26]) fun categoryCapsulesStayReadableAndTheStageKeepsItsPicture() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         val player = Playback(activity)
         val screen = HomeFeedScreen(activity, DramaFeedState(), listOf(TextView(activity)), {},
-            { _, _ -> }, { "账户收藏" }, Backend(), player)
+            Backend(), player)
         fun fill(view: View) = (view.background as android.graphics.drawable.GradientDrawable).color!!.defaultColor
         try {
             activity.setContentView(screen)
@@ -381,7 +375,6 @@ class HomeFeedScreenTest {
             pump(screen)
             val recommend = texts(screen).first { it.text == "推荐" }
             val comic = texts(screen).first { it.text == "漫剧" }
-            val watch = texts(screen).first { it.text == "播放全集" }
             recommend.requestFocus()
             assertEquals(TvStyle.focus, fill(recommend))
             assertTrue(TvStyle.contrast(recommend.currentTextColor, TvStyle.focus) >= 4.5)
@@ -391,59 +384,85 @@ class HomeFeedScreenTest {
             assertEquals(TvStyle.text, recommend.currentTextColor)
             assertEquals(999 * activity.resources.displayMetrics.density,
                 (recommend.background as android.graphics.drawable.GradientDrawable).cornerRadius, .5f)
-            watch.requestFocus()
-            assertEquals(TvStyle.focus, fill(watch))
-            assertTrue(TvStyle.contrast(watch.currentTextColor, TvStyle.focus) >= 4.5)
             val stage = get(screen, "stage") as View
             val hero = get(screen, "hero") as android.widget.FrameLayout
             stage.requestFocus()
             assertTrue(stage.hasFocus())
             assertNotEquals("hero must not turn white", TvStyle.focus,
                 (hero.background as? android.graphics.drawable.GradientDrawable)?.color?.defaultColor)
-            assertNotNull(hero.foreground)
-            watch.requestFocus()
-            assertNull(hero.foreground)
         } finally { screen.close(); controller.pause().stop().destroy() }
     }
 
-    @Test fun horizontalFeedFocusAndActionsUseTheSelectedSeries() {
+    /** 随心看 is immersive: the video fills the page under a small caption that fades while playing. */
+    @Test fun feedGoesFullScreenAndItsCaptionFadesWhilePlaying() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        var backdropFor = ""
+        val immersive = mutableListOf<Boolean>()
+        val drawn = android.graphics.drawable.ColorDrawable(android.graphics.Color.RED)
+        val player = Playback(activity)
+        val nav = TextView(activity).apply { isFocusable = true }
+        val screen = HomeFeedScreen(activity, DramaFeedState(), listOf(nav), {}, Backend(), player,
+            backdrop = { series, done -> backdropFor = series.id; done(drawn); Cancellable {} },
+            immersive = { immersive += it })
+        try {
+            activity.setContentView(android.widget.LinearLayout(activity).apply { addView(nav); addView(screen) })
+            screen.start(true, false)
+            pump(screen)
+            val stage = get(screen, "stage") as View
+            val info = get(screen, "info") as ViewGroup
+            val types = get(screen, "types") as View
+            assertSame(stage.parent, info.parent)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, stage.layoutParams.width)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, stage.layoutParams.height)
+            // No synopsis and no buttons: just which drama and which episode.
+            assertFalse(texts(screen).any { it.text == "播放全集" || it.isFocusable && info === it.parent })
+            assertEquals("1", backdropFor)
+            assertSame(drawn, screen.background)
+            assertEquals(listOf(true), immersive)
+            player.status?.invoke(TrialStatus.READY)
+            ShadowLooper.idleMainLooper(6, TimeUnit.SECONDS)
+            assertEquals(View.INVISIBLE, info.visibility)
+            assertEquals(View.INVISIBLE, types.visibility)
+            // RIGHT reaches the (hidden) categories; BACK returns to the picture.
+            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+            assertEquals(View.VISIBLE, types.visibility)
+            assertTrue(texts(screen).first { it.text == "推荐" }.hasFocus())
+            assertTrue(screen.back())
+            assertTrue(stage.hasFocus())
+            assertFalse(screen.back())
+            // LEFT leaves to the menu and ends full screen.
+            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
+            assertTrue(nav.hasFocus())
+            assertEquals(false, immersive.last())
+        } finally { screen.close(); controller.pause().stop().destroy() }
+    }
+
+    @Test fun upAndDownFlipDramasAndOkOpensTheOneOnScreen() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         val state = DramaFeedState()
         val player = Playback(activity)
         var opened = ""
-        var relatedId = ""
-        val nav = TextView(activity).apply { id = View.generateViewId(); isFocusable = true }
-        val screen = HomeFeedScreen(activity, state, listOf(nav), { opened = it.id },
-            { _, _ -> }, { "账户收藏" }, Backend(), player,
-            related = { series, _ -> relatedId = series.id })
+        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), { opened = it.id }, Backend(), player)
         try {
             activity.setContentView(screen)
             screen.start(true, false)
             pump(screen)
             val stage = get(screen, "stage") as View
-            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
             assertEquals("1", state.current?.id)
-            assertSame(stage.parent, (get(screen, "info") as View).parent)
-            assertTrue(texts(screen).first { it.text == "播放全集" }.hasFocus())
-            assertTrue(screen.back())
-            assertTrue(stage.hasFocus())
-            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
             pump(screen)
-            texts(screen).first { it.text == "相关剧集 / 预约" }.performClick()
-            assertEquals(View.VISIBLE, (get(screen, "info") as View).visibility)
-            assertEquals("2", relatedId)
-            assertFalse(player.playing)
-            stage.performClick()
-            assertEquals("", opened)
-            assertTrue(player.playing)
-            stage.performClick()
-            assertFalse(player.playing)
-            stage.performClick()
-            assertTrue(player.playing)
-            assertEquals(3, (get(screen, "actions") as ViewGroup).childCount)
-            texts(screen).first { it.text == "播放全集" }.performClick()
+            assertEquals("2", state.current?.id)
+            assertTrue(stage.hasFocus())
+            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))
+            pump(screen)
+            assertEquals("1", state.current?.id)
+            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
+            pump(screen)
+            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER))
             assertEquals("2", opened)
+            assertFalse(player.playing)
         } finally {
             screen.close()
             controller.pause().stop().destroy()
@@ -457,7 +476,7 @@ class HomeFeedScreenTest {
         val saved = mutableListOf<WatchProgress>()
         val prior = WatchProgress(Series("1", "作品1"), "102", 1, 12000, 60000, false, 1)
         val screen = HomeFeedScreen(activity, DramaFeedState(), listOf(TextView(activity)), {},
-            { _, _ -> }, { "收藏" }, Backend(), player,
+            Backend(), player,
             restoreProgress = { if (it == "1") prior else null },
             saveProgress = { progress, _, _ -> saved += progress })
         try {
@@ -471,7 +490,7 @@ class HomeFeedScreenTest {
             screen.resume()
             player.status?.invoke(TrialStatus.READY)
             player.saved = 18000
-            texts(screen).first { it.text == "播放全集" }.performClick()
+            (get(screen, "stage") as View).performClick()
             assertEquals("102", saved.last().episodeId)
             assertEquals(1, saved.last().episodeIndex)
             assertEquals(18000L, saved.last().position)
@@ -486,7 +505,7 @@ class HomeFeedScreenTest {
         val saved = mutableListOf<WatchProgress>()
         val state = DramaFeedState()
         val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {},
-            { _, _ -> }, { "收藏" }, Backend(), player, autoNext = false,
+            Backend(), player, autoNext = false,
             saveProgress = { progress, _, _ -> saved += progress })
         try {
             activity.setContentView(screen)
@@ -504,32 +523,6 @@ class HomeFeedScreenTest {
             pump(screen)
             assertEquals(0, state.episodeIndex)
             assertTrue(texts(screen).any { it.text.contains("已关闭自动下一集") })
-        } finally { screen.close(); controller.pause().stop().destroy() }
-    }
-
-    @Test fun knownEmptyRelatedWorksDisableTheActionButNetworkFailureDoesNot() {
-        val controller = Robolectric.buildActivity(Activity::class.java).setup()
-        val activity = controller.get()
-        val backend = object : Backend() {
-            override fun related(series: Series): List<RelatedWork> =
-                if (series.id == "1") emptyList() else throw java.io.IOException("offline")
-        }
-        val screen = HomeFeedScreen(activity, DramaFeedState(), listOf(TextView(activity)), {},
-            { _, _ -> }, { "收藏" }, backend, Playback(activity))
-        try {
-            activity.setContentView(screen)
-            screen.start(true, false)
-            pump(screen)
-            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
-            (get(screen, "relatedJob") as? Future<*>)?.get(5, TimeUnit.SECONDS)
-            ShadowLooper.idleMainLooper()
-            assertFalse((get(screen, "relatedButton") as View).isEnabled)
-            (get(screen, "stage") as View).dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
-            pump(screen)
-            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
-            (get(screen, "relatedJob") as? Future<*>)?.get(5, TimeUnit.SECONDS)
-            ShadowLooper.idleMainLooper()
-            assertTrue((get(screen, "relatedButton") as View).isEnabled)
         } finally { screen.close(); controller.pause().stop().destroy() }
     }
 
@@ -693,7 +686,7 @@ class HomeFeedScreenTest {
                 return super.trial(series)
             }
         }
-        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, { _, _ -> }, { "收藏" }, backend, player, autoPreview, autoQualityDowngrade = autoQualityDowngrade)
+        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, backend, player, autoPreview, autoQualityDowngrade = autoQualityDowngrade)
 
         init {
             activity.setContentView(screen)
@@ -711,6 +704,11 @@ class HomeFeedScreenTest {
             (get(screen, "stage") as View).performClick()
             pump(screen)
         }
+        /** Pause / resume the preview the way the feed's own play state does (OK now opens a playing drama). */
+        fun togglePause() {
+            screen.javaClass.getDeclaredMethod("toggle").apply { isAccessible = true }.invoke(screen)
+            pump(screen)
+        }
         override fun close() {
             screen.close()
             controller.pause().stop().destroy()
@@ -726,19 +724,19 @@ class HomeFeedScreenTest {
         // This test isolates foreground debounce; prefetch has its own tests below.
         // Otherwise a concurrent preload of work 4 can race with the close assertion.
         val player = Playback(activity, prefetchEnabled = false)
-        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, { _, _ -> }, { "收藏" }, backend, player)
+        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, backend, player)
         try {
             activity.setContentView(screen)
             screen.start(true, false)
             pump(screen)
             val stage = get(screen, "stage") as View
-            repeat(2) { stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)) }
+            repeat(2) { stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)) }
             assertEquals("3", state.current?.id)
             ShadowLooper.idleMainLooper(299, TimeUnit.MILLISECONDS)
             assertEquals(listOf("1"), backend.preparedIds.toList())
             pump(screen)
             assertEquals(listOf("1", "3"), backend.preparedIds.toList())
-            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
             screen.close()
             ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
             assertEquals(listOf("1", "3"), backend.preparedIds.toList())
@@ -841,7 +839,7 @@ class HomeFeedScreenTest {
     @Test
     fun switchingWorksCancelsPendingTrialRecovery() {
         TrialRecoveryFixture { id, _ -> if (id == "1") EmptyPlaybackResponseException() else null }.use { f ->
-            f.screen.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+            f.screen.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
             pump(f.screen)
             assertEquals("2", f.player.loaded)
             f.advance(20)
@@ -872,7 +870,7 @@ class HomeFeedScreenTest {
             f.advance(2)
             assertEquals("1", f.player.loaded)
             assertFalse(f.player.playing)
-            assertTrue((get(f.screen, "stage") as View).contentDescription.contains("继续播放"))
+            assertTrue((get(f.screen, "stage") as View).contentDescription.contains("确定播放"))
         }
     }
 
@@ -913,7 +911,7 @@ class HomeFeedScreenTest {
         }
         val state = DramaFeedState()
         val playback = Playback(activity)
-        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, { _, _ -> }, { "收藏" }, backend, playback, autoPreview = false)
+        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, backend, playback, autoPreview = false)
         try {
             activity.setContentView(screen)
             screen.start(true, false)
@@ -927,7 +925,7 @@ class HomeFeedScreenTest {
             // 用闸门固定 CI 中的时序：切换作品时，第二部作品仍在后台预加载。
             ShadowLooper.idleMainLooper(2250, TimeUnit.MILLISECONDS)
             assertTrue(prefetchEntered.await(5, TimeUnit.SECONDS))
-            screen.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+            screen.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
             assertEquals("2", state.current?.id)
             finishPreload.countDown()
             // pump 只等待前台 job；晋升的预加载由 prefetchJob 交付，必须单独等待。
@@ -966,7 +964,7 @@ class HomeFeedScreenTest {
             }
         }
         val player = Playback(activity)
-        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, { _, _ -> }, { "收藏" }, backend, player)
+        val screen = HomeFeedScreen(activity, state, listOf(TextView(activity)), {}, backend, player)
         try {
             activity.setContentView(screen)
             screen.start(true, false)
@@ -1024,8 +1022,6 @@ class HomeFeedScreenTest {
                 state,
                 listOf(TextView(activity)),
                 {},
-                { _, _ -> },
-                { "账户收藏" },
                 backend,
                 player,
             )
@@ -1038,7 +1034,7 @@ class HomeFeedScreenTest {
             // 可以提前读取推荐元数据，但此时只准备当前作品的视频。
             assertEquals(1, backend.prepares)
             val stage = get(screen, "stage") as View
-            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
             pump(screen)
             assertEquals("2", player.loaded)
             player.status?.invoke(TrialStatus.ENDED)
@@ -1056,7 +1052,7 @@ class HomeFeedScreenTest {
             assertTrue(state.ended)
             assertEquals(1, state.episodeIndex)
             assertFalse(screen.back())
-            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
+            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))
             pump(screen)
             assertEquals("1", state.current?.id)
             assertEquals(0, state.episodeIndex)
@@ -1079,7 +1075,7 @@ class HomeFeedScreenTest {
         }
         val player = Playback(activity)
         val screen = HomeFeedScreen(activity, DramaFeedState(), listOf(TextView(activity)), {},
-            { _, _ -> }, { "收藏" }, backend, player)
+            backend, player)
         try {
             activity.setContentView(screen)
             screen.start(true, false)
@@ -1112,8 +1108,6 @@ class HomeFeedScreenTest {
                 state,
                 listOf(TextView(activity)),
                 {},
-                { _, _ -> },
-                { "账户收藏" },
                 backend,
                 player,
             )
@@ -1139,7 +1133,7 @@ class HomeFeedScreenTest {
             val clears = player.clears
             val loads = player.loads
             val stage = get(screen, "stage") as View
-            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
             pump(screen)
             assertEquals("2", player.loaded)
             assertEquals(4, backend.prepares)
@@ -1147,7 +1141,7 @@ class HomeFeedScreenTest {
             assertEquals(loads, player.loads)
             assertEquals(1, player.selections)
             assertTrue("预加载直切也必须记录当前展示作品", "2" in backend.displayedIds)
-            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
+            stage.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))
             pump(screen)
             assertEquals("1", player.loaded)
             assertEquals(4, backend.prepares)
@@ -1186,8 +1180,6 @@ class HomeFeedScreenTest {
                 state,
                 listOf(TextView(activity)),
                 {},
-                { _, _ -> },
-                { "账户收藏" },
                 backend,
                 player,
             )
@@ -1200,7 +1192,7 @@ class HomeFeedScreenTest {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             val pending = get(screen, "prefetchJob") as Future<*>
             (get(screen, "stage") as View).dispatchKeyEvent(
-                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)
+                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)
             )
             assertEquals("2", state.current?.id)
             assertFalse(pending.isCancelled)
@@ -1242,8 +1234,6 @@ class HomeFeedScreenTest {
                 DramaFeedState(),
                 listOf(TextView(activity)),
                 {},
-                { _, _ -> },
-                { "账户收藏" },
                 backend,
                 player,
             )
@@ -1255,7 +1245,7 @@ class HomeFeedScreenTest {
             ShadowLooper.idleMainLooper(2250, TimeUnit.MILLISECONDS)
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             (get(screen, "stage") as View).dispatchKeyEvent(
-                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)
+                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)
             )
             finish.countDown()
             finishPrefetch(screen)
@@ -1283,8 +1273,6 @@ class HomeFeedScreenTest {
                 state,
                 listOf(TextView(activity)),
                 {},
-                { _, _ -> },
-                { "账户收藏" },
                 backend,
                 player,
             )
@@ -1327,8 +1315,6 @@ class HomeFeedScreenTest {
                 state,
                 listOf(TextView(activity)),
                 { watched = it.id },
-                { _, _ -> },
-                { "账户收藏" },
                 backend,
                 player,
             )
@@ -1337,7 +1323,7 @@ class HomeFeedScreenTest {
             screen.start(true, false)
             pump(screen)
             player.saved = 12345
-            texts(screen).first { it.text == "播放全集" }.performClick()
+            (get(screen, "stage") as View).performClick()
             assertEquals("1", watched)
             assertEquals(12345L, state.position)
             assertFalse(player.playing)
@@ -1351,8 +1337,6 @@ class HomeFeedScreenTest {
                     state,
                     listOf(TextView(activity)),
                     {},
-                    { _, _ -> },
-                    { "账户收藏" },
                     Backend(),
                     nextPlayer,
                 )
@@ -1382,8 +1366,6 @@ class HomeFeedScreenTest {
                 state,
                 listOf(TextView(activity)),
                 {},
-                { _, _ -> },
-                { "账户收藏" },
                 Backend(),
                 player,
             )
