@@ -806,7 +806,19 @@ class MainActivity : Activity() {
                 )
             networkRegistered = true
         }
-        favoriteMonitor = FavoriteMonitor(library, repository) { refreshFavoriteLabels() }
+        favoriteMonitor =
+            FavoriteMonitor(
+                library,
+                repository,
+                {
+                    val state = cloudAccount.favoriteState()
+                    when {
+                        !cloudAccount.signedIn -> emptyList()
+                        state.loaded -> state.rows.map { it.series }
+                        else -> null
+                    }
+                },
+            ) { refreshFavoriteLabels() }
         mediaSession =
             TvMediaSession(
                 this,
@@ -1105,6 +1117,12 @@ class MainActivity : Activity() {
         }
     }
 
+    // 「收藏有更新」：本机收藏与账号收藏里出了新集的剧。
+    private fun updatedFavoriteSeries(): List<Series> =
+        (library.favorites() + cloudAccount.favoriteState().rows.map { it.series })
+            .distinctBy { it.id }
+            .filter { (library.favoriteUpdate(it.id)?.added ?: 0) > 0 }
+
     // 「接着看」：本机与账号云端的观看记录合并，按最近观看排序。
     private fun resumeRows(): List<WatchProgress> =
         ResumeShelf.merge(library.history(), cloudAccount.historyRows(), library::watched)
@@ -1170,8 +1188,7 @@ class MainActivity : Activity() {
         when (collection) {
             "hot" -> collectionReturn?.items.orEmpty().filterNot { it.id in library.hidden() }
             "later" -> library.later()
-            "updates" ->
-                library.favorites().filter { (library.favoriteUpdate(it.id)?.added ?: 0) > 0 }
+            "updates" -> updatedFavoriteSeries()
             "resume" -> resumeRows().map { it.series }
             else ->
                 when {
@@ -1380,7 +1397,7 @@ class MainActivity : Activity() {
             )
             if (isFavorites())
                 favoriteCheck =
-                    addButton(heading, "检查更新") { favoriteMonitor.check(force = true) }
+                    addButton(heading, "检查新集") { favoriteMonitor.check(force = true) }
                         .apply { nextFocusUpId = headingUpTarget }
             if (isHistory() && library.history().isNotEmpty()) {
                 historyManage =
@@ -2340,7 +2357,7 @@ class MainActivity : Activity() {
 
     private fun homeShelves(): List<HomeScreen.Shelf> {
         val recent = resumeRows()
-        val updates = library.favorites().filter { (library.favoriteUpdate(it.id)?.added ?: 0) > 0 }
+        val updates = updatedFavoriteSeries()
         val later = library.later()
         val hidden = library.hidden()
         val hot = catalog.filterNot { it.id in hidden }
@@ -2605,7 +2622,7 @@ class MainActivity : Activity() {
             if (label.text.toString() != value) label.text = value
         }
         favoriteStatus?.text = favoriteMonitor.status
-        favoriteCheck?.text = if (favoriteMonitor.running) "正在检查…" else "检查更新"
+        favoriteCheck?.text = if (favoriteMonitor.running) "正在检查…" else "检查新集"
         homeUpdates?.text = "收藏更新 ${library.updatedFavorites()} 部"
         val home = homeScreen
         if (

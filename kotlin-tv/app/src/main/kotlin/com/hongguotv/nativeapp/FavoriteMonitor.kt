@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import com.hongguotv.core.ContentRepository
 import com.hongguotv.core.RequestScope
+import com.hongguotv.core.Series
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -15,6 +16,8 @@ import java.util.concurrent.TimeUnit
 class FavoriteMonitor(
     private val library: Library,
     source: ContentRepository,
+    /** 账号收藏；未登录为空列表，已登录但还没读到为 null。 */
+    private val accountFavorites: () -> List<Series>? = { emptyList() },
     private val changed: () -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -28,7 +31,7 @@ class FavoriteMonitor(
     var running = false
         private set
 
-    var status = "进入收藏可手动检查更新"
+    var status = "进入收藏可手动检查新集"
         private set
 
     var lastChangedId: String? = null
@@ -37,7 +40,9 @@ class FavoriteMonitor(
     fun check(force: Boolean = false) {
         if (running || destroyed || !library.isLoaded) return
         val now = System.currentTimeMillis()
-        val favorites = library.favorites()
+        val account = accountFavorites()
+        account?.let { rows -> library.trackAccountFavorites(rows.map { it.id }.toSet()) }
+        val favorites = (library.favorites() + account.orEmpty()).distinctBy { it.id }
         val items =
             favorites.filter {
                 force ||
@@ -47,7 +52,11 @@ class FavoriteMonitor(
             }
         lastChangedId = null
         if (items.isEmpty()) {
-            status = if (favorites.isEmpty()) "收藏后可检查新集" else "最近一小时已检查，可手动刷新"
+            status = when {
+                favorites.isNotEmpty() -> "最近一小时已检查，可手动刷新"
+                account == null -> "正在读取账户收藏，稍后再检查"
+                else -> "收藏后可检查新集"
+            }
             changed()
             return
         }
@@ -70,7 +79,7 @@ class FavoriteMonitor(
             }
             val item = items[completed]
             val started = System.currentTimeMillis()
-            status = "检查更新 ${completed + 1}/${items.size}…"
+            status = "检查新集 ${completed + 1}/${items.size}…"
             changed()
             lastChangedId = null
             job =
@@ -102,7 +111,7 @@ class FavoriteMonitor(
 
     fun stop() {
         epoch++
-        if (running) status = "更新检查已暂停，返回目录后继续"
+        if (running) status = "新集检查已暂停，返回目录后继续"
         running = false
         scope?.cancel()
         scope = null

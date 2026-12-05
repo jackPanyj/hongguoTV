@@ -119,4 +119,38 @@ class LibraryIndexTest {
         assertTrue(state.history().isEmpty())
         assertEquals(0, state.updatedFavorites())
     }
+
+    @Test
+    fun `account favorites track new episodes separately and survive reload`() {
+        val state = LibraryIndex(data())
+        // 账号收藏列表读到之前，不记录不在本机收藏里的剧。
+        assertFalse(state.observeFavorite("900", 80, 1, false))
+        state.trackAccountFavorites(setOf("900", "1"))
+        assertTrue(state.observeFavorite("900", 80, 1, false))
+        assertTrue(state.observeFavorite("900", 83, 2, false))
+        assertEquals(3, state.favoriteUpdate("900")!!.added)
+        assertEquals(1, state.updatedFavorites())
+        assertTrue(state.updates().isEmpty() || "900" !in state.updates())
+
+        val reloaded = LibraryDisk.decode(mapOf(
+            "favorites" to LibraryDisk.series(state.favorites()),
+            "accountFavoriteUpdates" to LibraryDisk.updates(state.accountUpdates()),
+        ))
+        assertEquals(3, reloaded.favoriteUpdate("900")!!.added)
+        assertEquals(1, reloaded.updatedFavorites())
+
+        // 在账号里取消收藏后，记录被清掉。
+        assertTrue(reloaded.trackAccountFavorites(setOf("1")))
+        assertNull(reloaded.favoriteUpdate("900"))
+        assertEquals(0, reloaded.updatedFavorites())
+    }
+
+    @Test
+    fun `local favorites keep using the local update rows`() {
+        val state = LibraryIndex(data())
+        state.trackAccountFavorites(setOf("1"))
+        assertTrue(state.observeFavorite("1", 80, 1, false))
+        assertTrue("1" in state.updates())
+        assertTrue(state.accountUpdates().isEmpty())
+    }
 }

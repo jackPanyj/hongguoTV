@@ -7,7 +7,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Main-thread-owned library. JSON is parsed once, and getters never parse or sort. */
-class LibraryIndex(data: BackupData, updates: Map<String, FavoriteUpdate> = emptyMap()) {
+class LibraryIndex(
+    data: BackupData,
+    updates: Map<String, FavoriteUpdate> = emptyMap(),
+    accountUpdates: Map<String, FavoriteUpdate> = emptyMap(),
+) {
     private var favoriteRows = data.favorites.distinctBy { it.id }.take(500)
     private var favoriteIds = favoriteRows.map { it.id }.toSet()
     private var laterRows = data.later.distinctBy { it.id }.take(100)
@@ -20,6 +24,9 @@ class LibraryIndex(data: BackupData, updates: Map<String, FavoriteUpdate> = empt
     private var searchRows = data.searches.take(20)
     private var updateRows = updates.filterKeys { it in favoriteIds }
     private var updateCount = updateRows.values.count { it.added > 0 }
+    // 账号收藏（不在本机收藏里的）的新集记录，单独保存；账号收藏列表读到之前不知道哪些还在。
+    private var accountRows = accountUpdates
+    private var accountIds: Set<String>? = null
     var settings = data.settings
 
     fun favorites() = favoriteRows
@@ -44,9 +51,21 @@ class LibraryIndex(data: BackupData, updates: Map<String, FavoriteUpdate> = empt
 
     fun updates() = updateRows
 
-    fun favoriteUpdate(id: String) = updateRows[id]
+    fun accountUpdates() = accountRows
 
-    fun updatedFavorites() = updateCount
+    fun favoriteUpdate(id: String) = updateRows[id] ?: accountRows[id]
+
+    fun updatedFavorites() =
+        updateCount + accountRows.count { (id, update) -> update.added > 0 && id !in favoriteIds }
+
+    /** 记下账号收藏的剧，并清掉已取消收藏的新集记录。返回记录是否有变化。 */
+    fun trackAccountFavorites(ids: Set<String>): Boolean {
+        accountIds = ids
+        val kept = accountRows.filterKeys { it in ids }
+        if (kept.size == accountRows.size) return false
+        accountRows = kept
+        return true
+    }
 
     fun toggle(series: Series): Boolean {
         val added = !favorite(series.id)
@@ -118,7 +137,14 @@ class LibraryIndex(data: BackupData, updates: Map<String, FavoriteUpdate> = empt
     }
 
     fun observeFavorite(id: String, count: Int, now: Long, acknowledge: Boolean): Boolean {
-        if (!favorite(id)) return false
+        if (!favorite(id)) {
+            if (accountIds?.contains(id) != true) return false
+            val previous = accountRows[id]
+            val next = previous?.observe(count, now, acknowledge) ?: FavoriteUpdate.first(count, now)
+            if (previous == next) return false
+            accountRows = accountRows + (id to next)
+            return true
+        }
         val previous = updateRows[id]
         val next = previous?.observe(count, now, acknowledge) ?: FavoriteUpdate.first(count, now)
         if (previous == next) return false
@@ -170,17 +196,13 @@ object LibraryDisk {
                         .getOrNull()
                 }
             }
-        val rawUpdates =
-            runCatching { JSONObject(values["favoriteUpdates"] as? String ?: "{}") }
-                .getOrDefault(JSONObject())
-        val updates =
-            rawUpdates
-                .keys()
-                .asSequence()
-                .mapNotNull { id ->
-                    FavoriteUpdate.decode(rawUpdates.optJSONObject(id))?.let { id to it }
-                }
+        fun updates(key: String): Map<String, FavoriteUpdate> {
+            val raw = runCatching { JSONObject(values[key] as? String ?: "{}") }.getOrDefault(JSONObject())
+            return raw.keys().asSequence()
+                .mapNotNull { id -> FavoriteUpdate.decode(raw.optJSONObject(id))?.let { id to it } }
                 .toMap()
+        }
+        val updates = updates("favoriteUpdates")
         val settings =
             BackupSettings(
                 PlaybackQuality.normalize((values["quality"] as? Number)?.toInt() ?: 1080),
@@ -202,6 +224,7 @@ object LibraryDisk {
                 ids("hidden"),
             ),
             updates,
+            updates("accountFavoriteUpdates"),
         )
     }
 

@@ -242,6 +242,8 @@ class Library(context: Context) {
                     "later" -> state.later().let { rows -> { LibraryDisk.series(rows) } }
                     "favoriteUpdates" ->
                         state.updates().let { rows -> { LibraryDisk.updates(rows) } }
+                    "accountFavoriteUpdates" ->
+                        state.accountUpdates().let { rows -> { LibraryDisk.updates(rows) } }
                     "searches" -> state.searches().let { rows -> { SearchHistory.encode(rows) } }
                     "watched" -> state.watched().let { ids -> { ids } }
                     "hidden" -> state.hidden().let { ids -> { ids } }
@@ -276,7 +278,7 @@ class Library(context: Context) {
     fun favoriteLabel(id: String): String =
         favoriteUpdate(id)?.let {
             if (it.added > 0) "新增 ${it.added} 集 · 更新至 ${it.total} 集" else "更新至 ${it.total} 集"
-        } ?: "尚未检查更新"
+        } ?: "尚未检查新集"
 
     fun toggle(series: Series) =
         state().toggle(series).also { persist("favorites", "favoriteUpdates") }
@@ -321,8 +323,14 @@ class Library(context: Context) {
         persist("progress", "watched")
     }
 
+    fun trackAccountFavorites(ids: Set<String>) {
+        if (state().trackAccountFavorites(ids)) persist("accountFavoriteUpdates")
+    }
+
     fun observeFavorite(id: String, count: Int, now: Long, acknowledge: Boolean = false) {
-        if (state().observeFavorite(id, count, now, acknowledge)) persist("favoriteUpdates")
+        if (state().observeFavorite(id, count, now, acknowledge)) {
+            persist(if (state().favorite(id)) "favoriteUpdates" else "accountFavoriteUpdates")
+        }
     }
 
     fun cachedHome(type: ContentType): CatalogPage? {
@@ -400,7 +408,7 @@ class Library(context: Context) {
 
     fun restore(incoming: BackupData, restoreSettings: Boolean) {
         val merged = LibraryBackup.merge(snapshot(), incoming, restoreSettings)
-        index = LibraryIndex(merged, state().updates())
+        index = LibraryIndex(merged, state().updates(), state().accountUpdates())
         persist(
             "favorites",
             "later",
