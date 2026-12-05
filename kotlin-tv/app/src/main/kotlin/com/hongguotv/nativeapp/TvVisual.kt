@@ -16,10 +16,13 @@ import android.widget.TextView
 internal object TvVisual {
     val accent get() = TvStyle.accent
 
-    /** Glass-like solid panel: dark gray at 92% (white at 92% in the light theme), 16dp corners. */
+    /** Fully opaque panel color (nothing behind a dialog may show through). */
+    val panelColor get() = if (TvStyle.current.id == "light") Color.rgb(255, 255, 255) else Color.rgb(40, 40, 44)
+
+    /** Solid panel: dark gray (white in the light theme), 16dp corners. */
     fun panel(context: Context, modal: Boolean = false) = TvStyle.shape(
         context,
-        if (TvStyle.current.id == "light") Color.argb(235, 255, 255, 255) else Color.argb(235, 40, 40, 44),
+        panelColor,
         if (modal) TvStyle.outline else Color.TRANSPARENT, radius = 16,
     )
 

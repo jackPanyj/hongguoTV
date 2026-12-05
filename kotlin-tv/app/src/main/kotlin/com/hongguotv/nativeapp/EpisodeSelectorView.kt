@@ -140,7 +140,8 @@ internal class EpisodeSelectorView(
                         // Over video (player panel) unfocused tiles stay clear, as before the restyle.
                         background = when {
                             transparent -> if (focused) Overlay.tile(context) else null
-                            else -> TvStyle.card(context, focused, isSelected, FocusKind.EPISODE)
+                            else -> TvStyle.card(context, focused, isSelected, FocusKind.EPISODE,
+                                unfocusedFill = if (isSelected) TvStyle.currentTile else null)
                         }
                         setTextColor(when {
                             transparent -> if (focused) Overlay.onFocus else if (isSelected) Overlay.accent else Overlay.text

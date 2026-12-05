@@ -197,4 +197,26 @@ class DetailLayoutTest {
             assertTrue("The page's own cover load triggers the blur", layers(root.background).any { it is android.graphics.drawable.BitmapDrawable })
         } finally { controller.destroy() }
     }
+
+    @Test fun unfocusedCurrentEpisodeTileHasAVisibleBlockInEveryTheme() {
+        val activity = activity()
+        try {
+            TvStyle.themes.forEach { theme ->
+                TvStyle.select(activity, theme)
+                val selector = selector(activity, 3, -1, false)
+                val current = selector.episodes[3] as TextView
+                val other = selector.episodes[5] as TextView
+                // Differs from the page and is actually visible against it (not just off by one shade).
+                fun opaque(v: android.view.View) = fill(v) != TvStyle.background &&
+                    TvStyle.contrast(fill(v), TvStyle.background) >= 1.2
+                assertTrue("${theme.id} initial", opaque(current))
+                // Focus round trip must restore the same block.
+                current.requestFocus()
+                assertEquals(TvStyle.focus, fill(current))
+                assertEquals(TvStyle.onFocus, current.currentTextColor)
+                other.requestFocus()
+                assertTrue("${theme.id} after focus loss", opaque(current))
+            }
+        } finally { TvStyle.select(activity, TvStyle.themes.first()) }
+    }
 }

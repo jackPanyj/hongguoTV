@@ -85,7 +85,7 @@ class RestyleSmokeTest {
                 assertReadable("${theme.id} focused picker row", current.getChildAt(0) as TextView, TvStyle.focus)
                 other.requestFocus()
                 assertEquals(capsule, radius(current.background), .5f)
-                assertEquals(TvStyle.raised, fill(current.background))
+                assertEquals(TvStyle.flatten(TvStyle.raised, TvVisual.panelColor), fill(current.background))
                 assertEquals(TvStyle.text, (current.getChildAt(0) as TextView).currentTextColor)
                 assertEquals(TvStyle.accent, marker.currentTextColor)
                 tools.close()

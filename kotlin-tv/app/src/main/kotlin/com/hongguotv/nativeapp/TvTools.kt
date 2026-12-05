@@ -177,7 +177,9 @@ class TvTools(private val activity: Activity) {
             // Capsule rows (spec 5.6); rows carrying a 54x72 cover keep the 12dp card instead.
             val shape = if (row.childCount > 2) FocusKind.ROW else FocusKind.BUTTON
             fun paint(focused: Boolean) {
-                row.background = TvStyle.card(activity, focused, checked, shape)
+                // Unfocused rows are flattened onto the opaque panel so nothing behind the dialog shows through.
+                row.background = TvStyle.card(activity, focused, checked, shape,
+                    unfocusedFill = TvStyle.flatten(if (checked) TvStyle.raised else TvStyle.surface, TvVisual.panelColor))
                 name.setTextColor(if (focused) TvStyle.onFocus else TvStyle.text)
                 // The accent check stays on the focus capsule too (glyph, >= 3:1 on both themes).
                 marker.setTextColor(TvStyle.accent)

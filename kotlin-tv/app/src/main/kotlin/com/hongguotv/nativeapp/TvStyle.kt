@@ -101,6 +101,7 @@ object TvStyle {
      */
     internal fun card(
         context: Context, focused: Boolean, selected: Boolean = false, kind: FocusKind = FocusKind.BUTTON,
+        unfocusedFill: Int? = null,
     ): android.graphics.drawable.Drawable {
         val density = context.resources.displayMetrics.density
         val poster = kind == FocusKind.POSTER
@@ -111,6 +112,7 @@ object TvStyle {
         val key = CardKey(
             fill = when {
                 focused -> if (poster) Color.TRANSPARENT else focus
+                unfocusedFill != null -> unfocusedFill
                 selected -> raised
                 else -> surface
             },
@@ -127,6 +129,17 @@ object TvStyle {
         }
         // No mutate(): callers never recolor a card, so copies can share the immutable state.
         return state.newDrawable(context.resources)
+    }
+
+    /** Fill of the unfocused current episode tile: visibly off the page in both themes. */
+    val currentTile: Int get() = if (current.id == "light") Color.parseColor("#D1D1D6") else raised
+
+    /** [top] painted over the opaque [under], flattened to one opaque color. */
+    internal fun flatten(top: Int, under: Int): Int {
+        val k = Color.alpha(top) / 255.0
+        fun mix(f: Int, u: Int) = Math.round(f * k + u * (1 - k)).toInt()
+        return Color.rgb(mix(Color.red(top), Color.red(under)), mix(Color.green(top), Color.green(under)),
+            mix(Color.blue(top), Color.blue(under)))
     }
 
     /** Fully rounded capsule of one color, cached per color. */
