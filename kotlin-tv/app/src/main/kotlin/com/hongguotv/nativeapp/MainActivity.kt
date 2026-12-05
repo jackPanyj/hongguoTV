@@ -749,6 +749,7 @@ class MainActivity : Activity() {
             }
             relatedSection?.refreshLabels()
             detail?.series?.let { paintDetailFavorite(it.id) }
+            refreshHomeResume()
             if (
                 screen == "detail" &&
                     relatedSection != null &&
@@ -1104,6 +1105,21 @@ class MainActivity : Activity() {
         }
     }
 
+    // 「接着看」：本机与账号云端的观看记录合并，按最近观看排序。
+    private fun resumeRows(): List<WatchProgress> =
+        ResumeShelf.merge(library.history(), cloudAccount.historyRows(), library::watched)
+
+    // 首页打开时按需拉一次云端记录，最多每 10 分钟一次。
+    private var homeHistoryRefreshedAt = 0L
+
+    private fun refreshHomeHistory() {
+        if (!cloudAccount.signedIn || cloudAccount.historyLoading) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (homeHistoryRefreshedAt != 0L && now - homeHistoryRefreshedAt < 10 * 60_000L) return
+        homeHistoryRefreshedAt = now
+        cloudAccount.refreshHistory()
+    }
+
     private fun mergedCloudProgress(id: String): CloudProgress? {
         val cloud = cloudAccount.progress(id) ?: return null
         val local = library.progress(id)
@@ -1156,8 +1172,7 @@ class MainActivity : Activity() {
             "later" -> library.later()
             "updates" ->
                 library.favorites().filter { (library.favoriteUpdate(it.id)?.added ?: 0) > 0 }
-            "resume" ->
-                library.history().filterNot { library.watched(it.series.id) }.map { it.series }
+            "resume" -> resumeRows().map { it.series }
             else ->
                 when {
                 isFavorites() -> (library.favorites() + cloudAccount.favoriteState().rows.map { it.series }).distinctBy { it.id }
@@ -1745,7 +1760,7 @@ class MainActivity : Activity() {
                     },
                     lp(-1, -2).apply { weight = 1f },
                 )
-                val cloud = if (isHistory()) mergedCloudProgress(item.id) else null
+                val cloud = if (isHistory() || collection == "resume") mergedCloudProgress(item.id) else null
                 val progress =
                     cloud?.let {
                         WatchProgress(
@@ -1791,7 +1806,7 @@ class MainActivity : Activity() {
                             collection == "resume" ||
                             collection == "updates",
                         cloudProgress =
-                            if (isHistory()) mergedCloudProgress(item.id) else null,
+                            if (isHistory() || collection == "resume") mergedCloudProgress(item.id) else null,
                     )
                 }
                 card.setOnLongClickListener {
@@ -2140,17 +2155,21 @@ class MainActivity : Activity() {
         loading: Boolean,
     ) {
         homeUpdateCount = library.updatedFavorites()
+        refreshHomeHistory()
         val preview = SeriesPreview(this)
         selectionPreview = preview
         val filter = nav[0]
         val shelves = homeShelves()
+        homeResumeSignature = shelves.firstOrNull { it.key == "resume" }?.entries.orEmpty().map { it.series.id to it.label }
         // A re-render (e.g. catalog arrived) replaces the hero; its pending blur must not land.
         heroController?.dispose()
         heroController = null
         // The hero appears once the first shelf has content: "接着看" first, else the first row.
         val firstShelf = shelves.firstOrNull { it.entries.isNotEmpty() }
         val initial = firstShelf?.let { HeroTarget(it.entries.first().series, it.title, it.entries.first()) }
-        val hero = initial?.let { HomeSpotlight(this, ::loadCover) { target, resume -> openDetail(target.series, resume) } }
+        val hero = initial?.let { HomeSpotlight(this, ::loadCover) { target, resume ->
+            openDetail(target.series, resume, cloudProgress = if (resume) mergedCloudProgress(target.series.id) else null)
+        } }
         val heroRect = android.graphics.Rect()
         val heroVisible = { hero != null && hero.isAttachedToWindow && hero.getGlobalVisibleRect(heroRect) }
         val controller =
@@ -2187,7 +2206,7 @@ class MainActivity : Activity() {
                     // Hero buttons never report here, so pressing Up keeps the last series.
                     controller?.focus(HeroTarget(item, shelfTitle, entry))
                 },
-                { item, resume -> openDetail(item, resume) },
+                { item, resume -> openDetail(item, resume, cloudProgress = if (resume) mergedCloudProgress(item.id) else null) },
                 ::quickActions,
                 { catalogFocus = it },
             )
@@ -2320,7 +2339,7 @@ class MainActivity : Activity() {
     }
 
     private fun homeShelves(): List<HomeScreen.Shelf> {
-        val recent = library.history().filterNot { library.watched(it.series.id) }
+        val recent = resumeRows()
         val updates = library.favorites().filter { (library.favoriteUpdate(it.id)?.added ?: 0) > 0 }
         val later = library.later()
         val hidden = library.hidden()
@@ -2368,6 +2387,20 @@ class MainActivity : Activity() {
             ),
         )
     }
+
+    // 云端记录到了：「接着看」内容有变才重排首页，不抢焦点。
+    private fun refreshHomeResume() {
+        val home = homeScreen ?: return
+        if (screen != "catalog" || !::tvTools.isInitialized || !::updater.isInitialized) return
+        if (tvTools.showing || updater.showing) return
+        val shelves = homeShelves()
+        val next = shelves.firstOrNull { it.key == "resume" }?.entries.orEmpty().map { it.series.id to it.label }
+        if (next == homeResumeSignature) return
+        homeResumeSignature = next
+        home.updateShelves(shelves)
+    }
+
+    private var homeResumeSignature: List<Pair<String, String>>? = null
 
     private fun refreshLibraryCards(changedId: String, removed: Boolean = false) {
         if (screen != "catalog") return
