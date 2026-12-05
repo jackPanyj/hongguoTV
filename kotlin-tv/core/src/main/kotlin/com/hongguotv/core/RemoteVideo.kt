@@ -175,6 +175,36 @@ class RemoteVideo(private val http: OkHttpClient, info: StreamInfo) : Closeable 
      * playback data source owns this reader; close() interrupts an outstanding body read.
      */
     fun openRead(start: Long, length: Int): InputStream {
+        val raw = openRawRead(start, length)
+        val decryptor = MediaCrypto.Decryptor(info.key)
+        return object : InputStream() {
+            private var position = start
+
+            override fun read(): Int {
+                val single = ByteArray(1)
+                return if (read(single, 0, 1) < 0) -1 else single[0].toInt() and 255
+            }
+
+            override fun read(target: ByteArray, offset: Int, count: Int): Int {
+                // Read straight into the caller's buffer and decrypt there: no scratch copy and no
+                // per-read allocation on the playback thread.
+                val n = raw.read(target, offset, count)
+                if (n > 0) {
+                    decryptor.decryptInPlace(target, offset, n, position, prepared)
+                    position += n
+                }
+                return n
+            }
+
+            override fun close() = raw.close()
+        }
+    }
+
+    /**
+     * Like [openRead] but yields the bytes exactly as the CDN stores them (still encrypted), so a
+     * disk cache never holds playable plaintext. Decrypt with [decryptInPlace].
+     */
+    fun openRawRead(start: Long, length: Int): InputStream {
         check(::prepared.isInitialized)
         require(start in 0 until total && length in 1..1024 * 1024)
         val end = minOf(total - 1, start + length - 1)
@@ -184,7 +214,6 @@ class RemoteVideo(private val http: OkHttpClient, info: StreamInfo) : Closeable 
             private var position = start
             private var remaining = (end - start + 1).toInt()
             private var readerClosed = false
-            private val decryptor = MediaCrypto.Decryptor(info.key)
 
             override fun read(): Int {
                 val single = ByteArray(1)
@@ -196,8 +225,6 @@ class RemoteVideo(private val http: OkHttpClient, info: StreamInfo) : Closeable 
                 if (count == 0) return 0
                 if (readerClosed || closed) throw IOException("播放请求已取消")
                 if (remaining == 0) return -1
-                // Read straight into the caller's buffer and decrypt there: no scratch copy and no
-                // per-read allocation on the playback thread.
                 val limit = minOf(count, remaining, 64 * 1024)
                 val n = try {
                     range.read(target, offset, limit)
@@ -207,7 +234,6 @@ class RemoteVideo(private val http: OkHttpClient, info: StreamInfo) : Closeable 
                     range = tryBackup(interruptedUrl, failure) { url -> openRange(url, position, end) }
                     range.read(target, offset, limit)
                 }
-                decryptor.decryptInPlace(target, offset, n, position, prepared)
                 position += n
                 remaining -= n
                 return n
@@ -219,6 +245,35 @@ class RemoteVideo(private val http: OkHttpClient, info: StreamInfo) : Closeable 
                 range.close()
             }
         }
+    }
+
+    /** Raw (still encrypted) bytes already held from prepare()/warm(); empty when none. */
+    fun cachedRaw(start: Long, length: Int): ByteArray {
+        val cached = prefix
+        if (start < 0 || start >= cached.size || length <= 0) return byteArrayOf()
+        return cached.copyOfRange(start.toInt(), minOf(cached.size.toLong(), start + length).toInt())
+    }
+
+    /** A per-reader decryptor for raw bytes of this stream. */
+    fun decryptor() = MediaCrypto.Decryptor(info.key)
+
+    /** Decrypts raw bytes taken from absolute file offset [start]. */
+    fun decryptInPlace(data: ByteArray, offset: Int, length: Int, start: Long, decryptor: MediaCrypto.Decryptor) {
+        check(::prepared.isInitialized)
+        decryptor.decryptInPlace(data, offset, length, start, prepared)
+    }
+
+    /**
+     * Stable identity of the media file, independent of signed/expiring CDN URLs: the encrypted
+     * index plus file size and key. Null before prepare().
+     */
+    fun contentKey(): String? {
+        if (!::prepared.isInitialized) return null
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        digest.update(prepared.header)
+        digest.update(total.toString().toByteArray())
+        info.key?.let(digest::update)
+        return "v1-" + digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun openRange(url: String, start: Long, end: Long): OpenRange {

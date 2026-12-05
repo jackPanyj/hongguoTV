@@ -44,6 +44,31 @@ class HevcDecoderCompatibilityTest {
         assertEquals(listOf(software), videoDecoderCandidates(listOf(hardware, software), highLevel, VideoDecoderMode.SOFTWARE_ONLY))
     }
 
+    @Test fun forcedSoftwareFallsBackToHardwareWhenTheDeviceHasNoSoftwareDecoder() {
+        // e.g. MiTV-MFTP0: the vendor patch removes OMX.google.hevc.decoder, leaving only hardware.
+        val hardware = codec(false)
+        val software = codec(true)
+        val tv = highLevel.buildUpon().setWidth(1280).setHeight(720).build()
+        assertEquals(listOf(hardware), videoDecoderCandidates(listOf(hardware), tv, VideoDecoderMode.SOFTWARE_ONLY))
+        assertEquals(listOf(hardware), selectableVideoDecoders(listOf(hardware), VideoDecoderMode.SOFTWARE_ONLY) { it.softwareOnly })
+        assertEquals(VideoDecoderMode.AUTOMATIC, effectiveDecoderMode(VideoDecoderMode.SOFTWARE_ONLY, listOf(hardware)) { it.softwareOnly })
+        // With any software decoder present, the explicit choice still excludes hardware.
+        assertEquals(listOf(software), selectableVideoDecoders(listOf(hardware, software), VideoDecoderMode.SOFTWARE_ONLY) { it.softwareOnly })
+        assertEquals(listOf(software), videoDecoderCandidates(listOf(hardware, software), tv, VideoDecoderMode.SOFTWARE_ONLY))
+        assertEquals(VideoDecoderMode.COMPATIBLE_HARDWARE,
+            effectiveDecoderMode(VideoDecoderMode.COMPATIBLE_HARDWARE, emptyList<MediaCodecInfo>()) { it.softwareOnly })
+    }
+
+    @Test fun nominalThirtyFpsWithTimescaleRoundingStillGetsTheLevelWorkaround() {
+        // 灵葫仙缘 第 1 集: the MP4 timing yields 30.000002 fps; other episodes report exactly 30.0.
+        val hardware = codec(false)
+        val tv = highLevel.buildUpon().setWidth(1280).setHeight(720)
+        assertTrue(supportsCompatibleHevc(hardware, tv.setFrameRate(30.000002f).build(), VideoDecoderMode.AUTOMATIC))
+        assertTrue(supportsCompatibleHevc(hardware, tv.setFrameRate(30.04f).build(), VideoDecoderMode.AUTOMATIC))
+        assertEquals(listOf(hardware), videoDecoderCandidates(listOf(hardware), tv.setFrameRate(30.000002f).build(), VideoDecoderMode.AUTOMATIC))
+        assertFalse(supportsCompatibleHevc(hardware, tv.setFrameRate(31f).build(), VideoDecoderMode.AUTOMATIC))
+    }
+
     @Test fun automaticLevelWorkaroundDoesNotAdmitOtherProfilesSizesRatesOrUnknownLevels() {
         val hardware = codec(false)
         val software = codec(true)

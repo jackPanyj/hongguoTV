@@ -449,6 +449,8 @@ internal class Media3TrialPlayback(
     private val speed: Float = 1f,
     private val frame: VideoFrameMode = VideoFrameMode.FIT,
     private val decoderRecovery: PlaybackDecoderRecovery = PlaybackDecoderRecovery(),
+    // Resolved on the loader thread when a source opens; SimpleCache setup scans the disk.
+    private val videoCache: () -> androidx.media3.datasource.cache.Cache? = { VideoCache.get(context) },
     private val videoDecoderMode: () -> VideoDecoderMode = { VideoDecoderMode.AUTOMATIC },
 ) : TrialPlayback {
     private var currentIndex = 0
@@ -596,7 +598,7 @@ internal class Media3TrialPlayback(
     private fun key(clip: TrialClip) = clip.detail.series.id + ":" + clip.episodeId
 
     private fun source(clip: TrialClip) =
-        playbackSourceFactory { VideoDataSource(clip.video) }
+        playbackSourceFactory { VideoDataSource(clip.video, videoCache()) }
             .createMediaSource(
                 MediaItem.Builder()
                     .setMediaId(key(clip))
