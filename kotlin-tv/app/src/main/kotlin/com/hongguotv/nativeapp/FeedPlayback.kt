@@ -422,6 +422,13 @@ internal interface TrialPlayback {
 internal const val TRIAL_SELF_HEAL_LIMIT = 3
 
 /**
+ * Periodic progress checkpoint while playing. Pause, exit, episode change and backgrounding force
+ * a save, so this only bounds the loss after a crash or power cut; a longer period keeps the
+ * SharedPreferences rewrite off slow TV flash.
+ */
+internal const val PROGRESS_CHECKPOINT_MS = 10_000L
+
+/**
  * 试播自愈判定：解码类失败 + 有可学习的轨道信息 + 该剧本次会话自愈次数未达上限。网络类错误
  * 与缺失轨道（无法定位学习键）不自愈。
  */

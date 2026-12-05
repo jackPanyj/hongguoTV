@@ -21,6 +21,7 @@ import java.util.PriorityQueue
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import okhttp3.Call
@@ -73,16 +74,25 @@ class ArtworkLoader(context: Context) {
     private val lowRam =
         (context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice ==
             true
-    private val cacheBytes = (if (lowRam) 4 else 8) * 1024 * 1024
+    // Scale with the per-app heap instead of a fixed 8 MB, within 4..12 MB.
+    private val cacheBytes =
+        if (lowRam) 4 * 1024 * 1024
+        else {
+            val heapMb =
+                (context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
+                    ?.memoryClass ?: 128
+            (heapMb / 16).coerceIn(4, 12) * 1024 * 1024
+        }
     private val cache =
         object : LruCache<Key, Bitmap>(cacheBytes) {
             override fun sizeOf(key: Key, value: Bitmap) = value.allocationByteCount
         }
     private val disk = ArtworkCache(File(context.applicationContext.cacheDir, "artwork-v1"))
-    // This client owns its dispatcher and pool; cancelling artwork never cancels video or catalog
-    // calls.
+    // This client owns its dispatcher; cancelling artwork never cancels video or catalog calls.
+    // Only idle connections are shared with the other auxiliary clients.
     private val http =
         OkHttpClient.Builder()
+            .connectionPool(com.hongguotv.core.SharedHttp.pool)
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .callTimeout(12, TimeUnit.SECONDS)
@@ -253,7 +263,7 @@ class ArtworkLoader(context: Context) {
     /**
      * Release every old-page listener and bitmap binding, including queued and in-flight requests.
      */
-    fun cancelPage(clearMemory: Boolean = false) {
+    fun cancelPage(clearMemory: Boolean = false, keepFraction: Int = 0) {
         owner++
         val old = bindings.values.toList()
         old.forEach { binding ->
@@ -268,7 +278,9 @@ class ArtworkLoader(context: Context) {
                 }
             }
         cancelled.forEach { it.call?.cancel() }
-        if (clearMemory) cache.evictAll()
+        if (clearMemory) {
+            if (keepFraction > 1) cache.trimToSize(cacheBytes / keepFraction) else cache.evictAll()
+        }
     }
 
     /** Disk-only warming on the gradual worker: no bitmap allocation on startup. */
@@ -315,7 +327,7 @@ class ArtworkLoader(context: Context) {
         Thread(
                 {
                     http.dispatcher.cancelAll()
-                    http.connectionPool.evictAll()
+                    // The idle pool is shared with other clients (SharedHttp); don't evict it.
                     http.dispatcher.executorService.shutdown()
                 },
                 "hongguotv-artwork-cleanup",
@@ -449,13 +461,20 @@ class ArtworkLoader(context: Context) {
         val options =
             BitmapFactory.Options().apply {
                 inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+                // JPEG has no alpha: RGB_565 halves bitmap memory, so the same cache keeps twice the
+                // covers. Formats that may carry transparency stay ARGB_8888.
+                inPreferredConfig =
+                    if (bounds.outMimeType == "image/jpeg") Bitmap.Config.RGB_565
+                    else Bitmap.Config.ARGB_8888
             }
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
         if (job.cancelled) {
             decoded.recycle()
             return null
         }
+        // inSampleSize often lands within a few pixels of the target; skip the extra full-size
+        // bitmap copy then, ImageView scaling absorbs the difference.
+        if (abs(decoded.width - width) <= 2 && abs(decoded.height - height) <= 2) return decoded
         val result =
             try {
                 Bitmap.createScaledBitmap(decoded, width, height, true)

@@ -2,7 +2,9 @@
 package com.hongguotv.core
 
 import java.io.IOException
-import java.math.BigInteger
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 object MediaCrypto {
     data class Sample(
@@ -230,54 +232,67 @@ object MediaCrypto {
         return Prepared(header, sorted)
     }
 
-    fun decrypt(data: ByteArray, start: Long, key: ByteArray?, prepared: Prepared): ByteArray {
-        require(start >= 0)
-        val result = data.copyOf()
-        val end = start + data.size
-        if (start < prepared.header.size)
-            prepared.header.copyInto(
-                result,
-                0,
-                start.toInt(),
-                minOf(end, prepared.header.size.toLong()).toInt(),
-            )
-        if (key == null) return result
-        val samples = prepared.samples
-        var low = 0
-        var high = samples.size
-        while (low < high) {
-            val middle = (low + high) ushr 1
-            if (samples[middle].end <= start) low = middle + 1 else high = middle
-        }
-        for (i in low until samples.size) {
-            val sample = samples[i]
-            if (sample.start >= end) break
-            val begin = maxOf(start, sample.start)
-            val stop = minOf(end, sample.end)
-            if (begin >= stop) continue
-            val relative = begin - sample.start + sample.encryptedOffset
-            val skip = (relative % 16).toInt()
-            val counter =
-                (BigInteger(1, sample.iv) + BigInteger.valueOf(relative / 16))
-                    .and(BigInteger.ONE.shiftLeft(128) - BigInteger.ONE)
-                    .toByteArray()
-            val iv = ByteArray(16)
-            counter.copyInto(
-                iv,
-                maxOf(0, 16 - counter.size),
-                maxOf(0, counter.size - 16),
-                counter.size,
-            )
-            val decrypted =
-                aes(
-                    "CTR",
-                    key,
-                    iv,
-                    ByteArray(skip) +
-                        result.copyOfRange((begin - start).toInt(), (stop - start).toInt()),
+    fun decrypt(data: ByteArray, start: Long, key: ByteArray?, prepared: Prepared): ByteArray =
+        data.copyOf().also { Decryptor(key).decryptInPlace(it, 0, it.size, start, prepared) }
+
+    /**
+     * Reusable per-stream decryptor. One Cipher is created per stream instead of one per sample, the
+     * counter is advanced with 64-bit carry arithmetic instead of BigInteger, and bytes are decrypted
+     * in place so the playback path does not allocate per read. Not thread-safe: one per reader.
+     */
+    class Decryptor(key: ByteArray?) {
+        private val spec = key?.let { SecretKeySpec(it, "AES") }
+        private val cipher = key?.let { Cipher.getInstance("AES/CTR/NoPadding") }
+        private val iv = ByteArray(16)
+        private val skipped = ByteArray(16)
+
+        fun decryptInPlace(data: ByteArray, offset: Int, length: Int, start: Long, prepared: Prepared) {
+            require(start >= 0 && offset >= 0 && length >= 0 && offset <= data.size - length)
+            val end = start + length
+            if (start < prepared.header.size)
+                prepared.header.copyInto(
+                    data,
+                    offset,
+                    start.toInt(),
+                    minOf(end, prepared.header.size.toLong()).toInt(),
                 )
-            decrypted.copyInto(result, (begin - start).toInt(), skip)
+            val cipher = cipher ?: return
+            val samples = prepared.samples
+            var low = 0
+            var high = samples.size
+            while (low < high) {
+                val middle = (low + high) ushr 1
+                if (samples[middle].end <= start) low = middle + 1 else high = middle
+            }
+            for (i in low until samples.size) {
+                val sample = samples[i]
+                if (sample.start >= end) break
+                val begin = maxOf(start, sample.start)
+                val stop = minOf(end, sample.end)
+                if (begin >= stop) continue
+                val relative = begin - sample.start + sample.encryptedOffset
+                counter(sample.iv, relative ushr 4, iv)
+                cipher.init(Cipher.DECRYPT_MODE, spec, IvParameterSpec(iv))
+                val skip = (relative and 15).toInt()
+                if (skip > 0) cipher.update(skipped, 0, skip, skipped, 0)
+                val at = offset + (begin - start).toInt()
+                val count = (stop - begin).toInt()
+                if (cipher.update(data, at, count, data, at) != count)
+                    throw IOException("视频解密输出长度异常")
+            }
         }
-        return result
+    }
+
+    /** out = (iv + blocks) mod 2^128, big-endian; equivalent to the former BigInteger form. */
+    internal fun counter(iv: ByteArray, blocks: Long, out: ByteArray) {
+        require(iv.size == 16 && out.size == 16 && blocks >= 0)
+        var high = 0L
+        var low = 0L
+        for (k in 0 until 8) high = (high shl 8) or iv[k].u().toLong()
+        for (k in 8 until 16) low = (low shl 8) or iv[k].u().toLong()
+        val sum = low + blocks
+        if ((sum xor Long.MIN_VALUE) < (low xor Long.MIN_VALUE)) high++ // unsigned carry, API 21 safe
+        for (k in 0 until 8) out[k] = (high ushr (56 - 8 * k)).toByte()
+        for (k in 0 until 8) out[8 + k] = (sum ushr (56 - 8 * k)).toByte()
     }
 }

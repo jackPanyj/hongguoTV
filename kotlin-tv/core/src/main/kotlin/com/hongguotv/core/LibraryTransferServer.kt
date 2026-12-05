@@ -81,7 +81,8 @@ class LibraryTransferServer(
                 active = socket
                 socket.use {
                     it.soTimeout = 2000
-                    if (!stopped.get()) runCatching { handle(it) }
+                    // Up to 2 MB of backup over Wi-Fi fits comfortably within 20 seconds.
+                    if (!stopped.get()) runCatching { ConnectionDeadline.guard(it, 20_000) { handle(it) } }
                 }
                 active = null
             }

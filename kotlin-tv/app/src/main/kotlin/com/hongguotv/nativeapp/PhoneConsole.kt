@@ -27,7 +27,7 @@ internal class PhoneConsole(
     private val addressProvider: () -> String? = {
         LanInputAddresses.find(activity.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as ConnectivityManager).firstOrNull()?.address
     },
-    private val httpProvider: () -> OkHttpClient = { ContentRepository().http },
+    private val httpProvider: () -> OkHttpClient = { ContentRepository.newHttp() },
     private val showSearch: (String, Int, CatalogPage) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())

@@ -64,7 +64,8 @@ class VideoDataSource(private val video: RemoteVideo) : BaseDataSource(true) {
                 bytes.size
             } else {
                 if (reader == null) {
-                    rangeRemaining = minOf(512 * 1024L, remaining).toInt()
+                    // 1 MiB ranges halve the request count; seeks cancel the unread rest anyway.
+                    rangeRemaining = minOf(1024 * 1024L, remaining).toInt()
                     reader = video.openRead(position, rangeRemaining)
                 }
                 val n =

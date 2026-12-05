@@ -50,11 +50,29 @@ object TvStyle {
             setStroke((2 * context.resources.displayMetrics.density).toInt(), border)
         }
 
-    fun card(context: Context, focused: Boolean, selected: Boolean = false) =
-        GradientDrawable().apply {
-            setColor(if (focused) raised else if (selected) raised else surface)
-            cornerRadius = 7 * context.resources.displayMetrics.density
-            setStroke(maxOf(1, (2 * context.resources.displayMetrics.density).toInt()),
-                if (focused) text else Color.TRANSPARENT)
+    private data class CardKey(val fill: Int, val stroke: Int, val density: Float)
+    private val cards = HashMap<CardKey, android.graphics.drawable.Drawable.ConstantState>()
+
+    /**
+     * Focus moves repaint every visible card. Building the gradient once per (theme, state) and
+     * handing out light copies from its ConstantState avoids a fresh GradientDrawable state per
+     * card per key press; each view still gets its own Drawable for bounds.
+     */
+    fun card(context: Context, focused: Boolean, selected: Boolean = false): android.graphics.drawable.Drawable {
+        val density = context.resources.displayMetrics.density
+        val key = CardKey(
+            if (focused || selected) raised else surface,
+            if (focused) text else Color.TRANSPARENT,
+            density,
+        )
+        val state = cards.getOrPut(key) {
+            GradientDrawable().apply {
+                setColor(key.fill)
+                cornerRadius = 7 * density
+                setStroke(maxOf(1, (2 * density).toInt()), key.stroke)
+            }.constantState!!
         }
+        // No mutate(): callers never recolor a card, so copies can share the immutable state.
+        return state.newDrawable(context.resources)
+    }
 }

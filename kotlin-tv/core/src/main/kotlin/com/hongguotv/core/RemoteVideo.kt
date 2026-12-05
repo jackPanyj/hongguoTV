@@ -184,7 +184,7 @@ class RemoteVideo(private val http: OkHttpClient, info: StreamInfo) : Closeable 
             private var position = start
             private var remaining = (end - start + 1).toInt()
             private var readerClosed = false
-            private val scratch = ByteArray(32 * 1024)
+            private val decryptor = MediaCrypto.Decryptor(info.key)
 
             override fun read(): Int {
                 val single = ByteArray(1)
@@ -196,17 +196,18 @@ class RemoteVideo(private val http: OkHttpClient, info: StreamInfo) : Closeable 
                 if (count == 0) return 0
                 if (readerClosed || closed) throw IOException("播放请求已取消")
                 if (remaining == 0) return -1
-                val limit = minOf(count, remaining, scratch.size)
+                // Read straight into the caller's buffer and decrypt there: no scratch copy and no
+                // per-read allocation on the playback thread.
+                val limit = minOf(count, remaining, 64 * 1024)
                 val n = try {
-                    range.read(scratch, limit)
+                    range.read(target, offset, limit)
                 } catch (failure: IOException) {
                     val interruptedUrl = range.url
                     range.close()
                     range = tryBackup(interruptedUrl, failure) { url -> openRange(url, position, end) }
-                    range.read(scratch, limit)
+                    range.read(target, offset, limit)
                 }
-                MediaCrypto.decrypt(scratch.copyOf(n), position, info.key, prepared)
-                    .copyInto(target, offset)
+                decryptor.decryptInPlace(target, offset, n, position, prepared)
                 position += n
                 remaining -= n
                 return n
@@ -249,9 +250,9 @@ class RemoteVideo(private val http: OkHttpClient, info: StreamInfo) : Closeable 
         private val input = (response.body ?: throw IOException("视频分段为空")).byteStream()
         private var released = false
 
-        fun read(target: ByteArray, count: Int): Int {
+        fun read(target: ByteArray, offset: Int, count: Int): Int {
             if (released) throw IOException("播放请求已取消")
-            val read = input.read(target, 0, count)
+            val read = input.read(target, offset, count)
             if (read < 0) throw java.io.EOFException("视频分段意外结束")
             remaining -= read
             return read
@@ -331,7 +332,9 @@ class RemoteVideo(private val http: OkHttpClient, info: StreamInfo) : Closeable 
             if (start + available < end)
                 first + withCdnFallback { url -> range(url, start + available, end - 1).bytes }
             else first
-        return MediaCrypto.decrypt(raw, start, info.key, prepared)
+        // raw is always a fresh array here (copyOfRange or concatenation), so decrypt it in place.
+        MediaCrypto.Decryptor(info.key).decryptInPlace(raw, 0, raw.size, start, prepared)
+        return raw
     }
 
     /**

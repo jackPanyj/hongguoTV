@@ -66,7 +66,7 @@ class PhoneSearchServer(
                 client.use { socket ->
                     socket.soTimeout = 2000
                     try {
-                        handle(socket)
+                        ConnectionDeadline.guard(socket, 5_000) { handle(socket) }
                     } catch (_: Exception) {
                         /* Discard malformed or disconnected requests. */
                     }

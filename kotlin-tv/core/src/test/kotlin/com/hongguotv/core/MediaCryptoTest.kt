@@ -58,6 +58,35 @@ class MediaCryptoTest {
         )
     }
 
+    @Test
+    fun counterMatchesBigIntegerAcrossCarries() {
+        val mask = java.math.BigInteger.ONE.shiftLeft(128) - java.math.BigInteger.ONE
+        val ivs = listOf(iv, hex("0000000000000000ffffffffffffffff"), ByteArray(16) { -1 }, ByteArray(16))
+        val steps = listOf(0L, 1L, 2L, 255L, 1L shl 40, Long.MAX_VALUE)
+        val out = ByteArray(16)
+        for (start in ivs) for (n in steps) {
+            MediaCrypto.counter(start, n, out)
+            val expected = (java.math.BigInteger(1, start) + java.math.BigInteger.valueOf(n)).and(mask)
+            assertEquals("${start.hex()}+$n", expected, java.math.BigInteger(1, out))
+        }
+    }
+
+    @Test
+    fun reusedDecryptorMatchesFreshOutputInPlace() {
+        val prefix = ByteArray(23) { 0x66 }
+        val source = prefix + encrypted + ByteArray(12) { 0x77 }
+        val expected = prefix + plain + ByteArray(12) { 0x77 }
+        val prepared = MediaCrypto.Prepared(byteArrayOf(), listOf(MediaCrypto.Sample(23, 87, iv)))
+        val decryptor = MediaCrypto.Decryptor(key)
+        val buffer = ByteArray(source.size + 10)
+        for (start in source.indices) {
+            val length = minOf(17, source.size - start)
+            source.copyInto(buffer, 5, start, start + length)
+            decryptor.decryptInPlace(buffer, 5, length, start.toLong(), prepared)
+            assertArrayEquals("$start", expected.copyOfRange(start, start + length), buffer.copyOfRange(5, 5 + length))
+        }
+    }
+
     private fun box(type: String, body: ByteArray) = be32(body.size + 8) + type.toByteArray() + body
 
     private fun fixture(codec: String = "avc1", auxSize: Int = 8): ByteArray {

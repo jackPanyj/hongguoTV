@@ -180,13 +180,7 @@ private const val IDENTITY_ROTATE_ROUNDS = 2
 class ContentRepository
 @JvmOverloads
 constructor(
-    val http: OkHttpClient =
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(45, TimeUnit.SECONDS)
-            .cookieJar(MemoryCookies())
-            .build(),
+    val http: OkHttpClient = newHttp(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val playbackSession: PlaybackDeviceSession = PlaybackDeviceSession(),
     private val sleep: (Long) -> Unit = Thread::sleep,
@@ -211,6 +205,16 @@ constructor(
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .callTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+    // 相关作品是详情页的附加区块：三个镜像主机串行回退时，单个主机最多等 8 秒，
+    // 避免最坏情况 3×45 秒才放弃。
+    private val relatedHttp: OkHttpClient by lazy {
+        http
+            .newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
             .build()
     }
     private val site = "https://hongguoduanju.com"
@@ -808,7 +812,7 @@ constructor(
             )) {
             try {
                 val request = signer.sign("https://$host/reading/bookapi/plan/v:version/", values)
-                val raw = text(request.url, request)
+                val raw = text(request.url, request, client = relatedHttp)
                 if (raw.isBlank()) {
                     failure = IOException("相关作品接口暂无响应")
                     continue
@@ -822,6 +826,10 @@ constructor(
             } catch (problem: Exception) {
                 if (Thread.currentThread().isInterrupted) throw problem
                 failure = problem
+                // A 4xx is a rejection of the request itself; the mirrors share the backend, so
+                // trying the next host only adds latency.
+                if (problem is ContentHttpException && problem.statusCode in 400..499 &&
+                    problem.statusCode != 408 && problem.statusCode != 429) break
             }
         }
         throw IOException("相关作品暂时无法加载，请重试", failure)
@@ -1689,6 +1697,17 @@ constructor(
     }
     companion object {
         @Volatile var deviceStore: PlayerDeviceStore? = null
+
+        /** The repository's default client: own dispatcher, pool and cookie jar. */
+        @JvmStatic
+        fun newHttp(): OkHttpClient =
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(45, TimeUnit.SECONDS)
+                .cookieJar(MemoryCookies())
+                .build()
+
         fun extractRouter(html: String): JSONObject {
             val marker = html.indexOf("_ROUTER_DATA")
             if (marker < 0) throw IOException("页面没有内容数据")

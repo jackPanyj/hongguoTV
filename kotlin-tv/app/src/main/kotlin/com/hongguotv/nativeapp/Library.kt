@@ -32,6 +32,11 @@ class Library(context: Context) {
     private val homePrefs by lazy {
         app.getSharedPreferences("native-home-cache-v1", Context.MODE_PRIVATE)
     }
+    // Playback checkpoints change every few seconds; keeping them out of native-library-v1 means a
+    // checkpoint rewrites only this small file instead of favorites, later and settings as well.
+    private val progressPrefs by lazy {
+        app.getSharedPreferences("native-progress-v1", Context.MODE_PRIVATE)
+    }
     private val writes =
         LatestWriteQueue<String, () -> Any?>(
             "hongguotv-library-write",
@@ -48,6 +53,14 @@ class Library(context: Context) {
             "hongguotv-home-write",
             write = { batch -> commit(homePrefs, batch) },
             failed = { Log.w("HongguoTV", "Home cache commit failed") },
+        )
+    private val progressWrites =
+        LatestWriteQueue<String, () -> Any?>(
+            "hongguotv-progress-write",
+            write = { batch -> commit(progressPrefs, batch) },
+            failed = {
+                Log.w("HongguoTV", "Progress commit failed; pending changes retained for retry")
+            },
         )
     private var index: LibraryIndex? = null
     @Volatile private var viewing = ViewingPreferences()
@@ -147,7 +160,18 @@ class Library(context: Context) {
                     check(it.awaitClosed(30, TimeUnit.SECONDS)) { "上次观看记录仍在保存，请稍后重试" }
                 }
                 synchronized(retiredWrites) { retiredWrites.removeAll(retired.toSet()) }
-                val values = prefs.all
+                val stored = prefs.all
+                val legacyProgress = stored["progress"] as? String
+                val progress = progressPrefs.getString("progress", null)
+                // Copy progress into its own file once; drop the old key only after that commits.
+                if (progress == null && legacyProgress != null &&
+                    progressPrefs.edit().putString("progress", legacyProgress).commit()) {
+                    prefs.edit().remove("progress").commit()
+                }
+                val values =
+                    stored.toMutableMap().apply {
+                        (progress ?: legacyProgress)?.let { put("progress", it) }
+                    }
                 val loaded = LibraryDisk.decode(values)
                 val now = System.currentTimeMillis()
                 val cached = mutableMapOf<ContentType, CatalogPage>()
@@ -205,14 +229,17 @@ class Library(context: Context) {
 
     private fun persist(vararg keys: String) {
         val state = state()
+        if ("progress" in keys) {
+            val rows = state.history()
+            progressWrites.submit(mapOf("progress" to { LibraryDisk.history(rows) }))
+        }
         val batch = linkedMapOf<String, () -> Any?>()
-        keys.forEach { key ->
+        keys.filter { it != "progress" }.forEach { key ->
             // Each lambda captures an immutable snapshot; JSON is built by the serial writer.
             batch[key] =
                 when (key) {
                     "favorites" -> state.favorites().let { rows -> { LibraryDisk.series(rows) } }
                     "later" -> state.later().let { rows -> { LibraryDisk.series(rows) } }
-                    "progress" -> state.history().let { rows -> { LibraryDisk.history(rows) } }
                     "favoriteUpdates" ->
                         state.updates().let { rows -> { LibraryDisk.updates(rows) } }
                     "searches" -> state.searches().let { rows -> { SearchHistory.encode(rows) } }
@@ -221,7 +248,7 @@ class Library(context: Context) {
                     else -> error("Unknown library partition")
                 }
         }
-        writes.submit(batch)
+        if (batch.isNotEmpty()) writes.submit(batch)
     }
 
     fun favorites() = state().favorites()
@@ -400,6 +427,7 @@ class Library(context: Context) {
     /** Requests prompt background commit, without lifecycle-thread disk waits. */
     fun flush() {
         writes.flush()
+        progressWrites.flush()
         homeWrites.flush()
     }
 
@@ -414,8 +442,10 @@ class Library(context: Context) {
         loader.shutdown()
         synchronized(retiredWrites) {
             writes.close()
+            progressWrites.close()
             homeWrites.close()
             retiredWrites += writes
+            retiredWrites += progressWrites
             retiredWrites += homeWrites
         }
     }

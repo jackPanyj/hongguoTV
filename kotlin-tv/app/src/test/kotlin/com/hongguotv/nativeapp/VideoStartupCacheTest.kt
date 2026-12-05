@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 class VideoStartupCacheTest {
     @Test
     fun boundedReadsCrossCacheAndHttpRangesAndCanReopenAtASeekPosition() {
-        val file = ByteArray(1024 * 1024) { (it % 251).toByte() }
+        val file = ByteArray(2 * 1024 * 1024) { (it % 251).toByte() }
         java.nio.ByteBuffer.wrap(file)
             .putInt(8)
             .put("ftyp".toByteArray())
@@ -47,7 +47,7 @@ class VideoStartupCacheTest {
         val source = VideoDataSource(video)
         try {
             val start = 256 * 1024 - 8
-            val size = 600 * 1024
+            val size = 1300 * 1024 // spans the 1 MiB range rollover
             assertEquals(
                 size.toLong(),
                 source.open(
@@ -67,7 +67,7 @@ class VideoStartupCacheTest {
             }
             assertArrayEquals(file.copyOfRange(start, start + size), out.toByteArray())
             assertEquals(
-                listOf("bytes=0-262143", "bytes=262144-786431", "bytes=786432-${start+size-1}"),
+                listOf("bytes=0-262143", "bytes=262144-1310719", "bytes=1310720-${start+size-1}"),
                 ranges,
             )
             source.close()

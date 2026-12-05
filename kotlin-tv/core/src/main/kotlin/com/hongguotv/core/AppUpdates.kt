@@ -49,20 +49,26 @@ object UpdateFiles {
         val partial = File(destination.parentFile, destination.name + ".part")
         destination.parentFile?.mkdirs()
         try {
+            // Hash while writing: the APK is not read back from slow TV flash a second time.
+            val digest = MessageDigest.getInstance("SHA-256")
+            var total = 0L
             partial.outputStream().use { output ->
-                val buffer = ByteArray(32768); var total = 0L; var last = -1
+                val buffer = ByteArray(32768); var last = -1
                 while (true) {
                     if (Thread.currentThread().isInterrupted) throw IOException("下载已取消")
                     val n = input.read(buffer); if (n < 0) break
                     total += n
                     if (total > update.size) throw IOException("安装包长度异常")
                     output.write(buffer, 0, n)
+                    digest.update(buffer, 0, n)
                     val percent = (total * 100 / update.size).toInt()
                     if (percent != last) { last = percent; progress(percent) }
                 }
                 output.fd.sync()
             }
-            if (!verify(partial, update)) throw IOException("安装包校验未通过，请重新下载")
+            val sha = digest.digest().joinToString("") { "%02x".format(it) }
+            if (total != update.size || partial.length() != update.size || sha != update.sha256)
+                throw IOException("安装包校验未通过，请重新下载")
             if (!partial.renameTo(destination)) throw IOException("无法保存安装包")
         } finally { partial.delete() }
     }
@@ -106,6 +112,7 @@ class AppUpdateRepository internal constructor(
 ) : AppUpdateSource {
     constructor(sdk: Int = 21, route: () -> AppUpdateRoute = { AppUpdateRoute.AUTOMATIC }) : this(
         OkHttpClient.Builder()
+            .connectionPool(SharedHttp.pool)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .callTimeout(5, TimeUnit.MINUTES)

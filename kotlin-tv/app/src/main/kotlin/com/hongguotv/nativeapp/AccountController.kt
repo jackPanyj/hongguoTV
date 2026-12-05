@@ -124,6 +124,7 @@ class AccountController(private val activity: Activity, private val play: (Cloud
     private val worker = Executors.newSingleThreadExecutor()
     private val http =
         okhttp3.OkHttpClient.Builder()
+            .connectionPool(com.hongguotv.core.SharedHttp.pool)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(30, TimeUnit.SECONDS)
@@ -134,6 +135,7 @@ class AccountController(private val activity: Activity, private val play: (Cloud
     // passport 短信登录沿用默认重定向策略（与网页登录的 no-redirect 客户端分开）。
     private val phoneHttp =
         okhttp3.OkHttpClient.Builder()
+            .connectionPool(com.hongguotv.core.SharedHttp.pool)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(30, TimeUnit.SECONDS)
@@ -1075,7 +1077,20 @@ class AccountController(private val activity: Activity, private val play: (Cloud
         if (busy || closed) return
         status = "正在读取账号观看历史…"
         task(
-            { client.profile(account) to client.history(account) },
+            {
+                // Profile and history are independent reads; overlap them instead of paying two
+                // sequential round trips when the account page opens.
+                val profileTask = java.util.concurrent.FutureTask { client.profile(account) }
+                Thread(profileTask, "hongguotv-account-profile").apply { isDaemon = true }.start()
+                val rows = runCatching { client.history(account) }
+                // Report failures in the original order: the profile stage first, then history.
+                val user = try {
+                    profileTask.get()
+                } catch (wrapped: java.util.concurrent.ExecutionException) {
+                    throw wrapped.cause ?: wrapped
+                }
+                user to rows.getOrThrow()
+            },
             { (user, rows) ->
                 profile = user
                 historyLoaded = true

@@ -20,7 +20,7 @@ class TvSocial(
     private val identity: () -> Pair<String, String>?,
     private val readComments: (String, String, String) -> JSONObject = AppCommentPages()::read,
     private val readReviews: (String, String) -> JSONObject =
-        PublicComments(okhttp3.OkHttpClient())::read,
+        PublicComments(okhttp3.OkHttpClient.Builder().connectionPool(com.hongguotv.core.SharedHttp.pool).build())::read,
 ) {
     private companion object {
         const val DEFAULT_FONT_DP = 24
@@ -607,7 +607,16 @@ class TvSocial(
                 }
                 canvas.restoreToCount(saveCount)
             }
-            if (running && isAttachedToWindow) postInvalidateOnAnimation()
+            if (!running || !isAttachedToWindow) return
+            if (first < end) postInvalidateOnAnimation()
+            else {
+                // Nothing on screen: don't redraw every vsync on a weak TV CPU. Wake shortly before
+                // the next bullet enters (capped so seeks and speed changes are picked up quickly).
+                val untilNext = if (end < scheduled.size) scheduled[end].startMs - now else Long.MAX_VALUE
+                postInvalidateDelayed(untilNext.coerceIn(16L, IDLE_REDRAW_MS))
+            }
         }
     }
 }
+
+private const val IDLE_REDRAW_MS = 250L

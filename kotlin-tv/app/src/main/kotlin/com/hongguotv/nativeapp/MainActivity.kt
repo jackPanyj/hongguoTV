@@ -41,6 +41,11 @@ private const val FIRST_FRAME_PROGRESS_WINDOW_MILLIS = 3_000L
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MainActivity : Activity() {
+    private companion object {
+        /** Shared by successive next-episode preparations; each keeps a private dispatcher. */
+        val prefetchPool = okhttp3.ConnectionPool(2, 1, TimeUnit.MINUTES)
+    }
+
     private val bg get() = TvStyle.background
     private val surface get() = TvStyle.surface
     private val accent get() = TvStyle.accent
@@ -163,6 +168,7 @@ class MainActivity : Activity() {
     private val relayStore by lazy { RelayStore(this) }
     private val relayHttp: okhttp3.OkHttpClient by lazy {
         okhttp3.OkHttpClient.Builder()
+            .connectionPool(com.hongguotv.core.SharedHttp.pool)
             .connectTimeout(2, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.SECONDS)
             .callTimeout(8, TimeUnit.SECONDS)
@@ -194,6 +200,10 @@ class MainActivity : Activity() {
     private var readySince = 0L
     private lateinit var artwork: ArtworkLoader
     private var gradualPreloader: GradualPreloader? = null
+    private val weakDevice by lazy {
+        android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty() ||
+            (getSystemService(ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice == true
+    }
 
     private fun startGradualPreloading() {
         if (gradualPreloader != null) return
@@ -211,12 +221,15 @@ class MainActivity : Activity() {
         }
         warmer.enqueue("rank:ALL:1") { extra(repository.warmRankPage(RankBoard.ALL, 1).items) }
         warmer.enqueue("discovery") { extra(repository.warmDiscovery().items) }
-        for (page in 2..5) warmer.enqueue("rank:ALL:$page") { repository.warmRankPage(RankBoard.ALL, page) }
+        // Weak boxes (32-bit only or low-RAM) warm the first pages only; deeper rank pages load on
+        // demand instead of competing with the UI thread and the decoder for CPU and bandwidth.
+        val lastPage = if (weakDevice) 2 else 5
+        for (page in 2..lastPage) warmer.enqueue("rank:ALL:$page") { repository.warmRankPage(RankBoard.ALL, page) }
         RankBoard.entries.filter { it != RankBoard.ALL }.forEach { board ->
             warmer.enqueue("rank:$board:1") { extra(repository.warmRankPage(board, 1).items) }
         }
         // One page per slot instead of fetching five pages and all covers in a startup burst.
-        for (page in 2..5) RankBoard.entries.filter { it != RankBoard.ALL }.forEach { board ->
+        if (!weakDevice) for (page in 2..lastPage) RankBoard.entries.filter { it != RankBoard.ALL }.forEach { board ->
             warmer.enqueue("rank:$board:$page") { repository.warmRankPage(board, page) }
         }
         warmer.resume()
@@ -585,7 +598,7 @@ class MainActivity : Activity() {
                             ))
                         }
                     }
-                    if (!waitingForFirstFrame && player?.isPlaying == true && now - lastSaved > 5000) {
+                    if (!waitingForFirstFrame && player?.isPlaying == true && now - lastSaved > PROGRESS_CHECKPOINT_MS) {
                         saveProgress()
                         lastSaved = now
                     }
@@ -691,7 +704,9 @@ class MainActivity : Activity() {
         }
         setContentView(root)
         CodecCapabilities.init(this)
-        CodecCapabilities.logDeviceCapabilities()
+        // Enumerating every MediaCodec is slow on TV SoCs; it is diagnostics only, keep it off the
+        // UI thread during startup.
+        networkCleanup.execute { CodecCapabilities.logDeviceCapabilities() }
         cloudAccount =
             AccountController(this) { remote ->
                 openDetail(remote.series, true, cloudProgress = remote)
@@ -3097,7 +3112,9 @@ class MainActivity : Activity() {
             main.removeCallbacks(seekRunnable)
             pendingSeek = null
         } else releasePlayer(keepPrepared = pending != null)
-        artwork.cancelPage(clearMemory = true)
+        // Free most cover bitmaps for the decoder but keep a quarter, so returning to the page
+        // does not redecode every visible cover from disk.
+        artwork.cancelPage(clearMemory = true, keepFraction = 4)
         playbackHttp = claimedHttp
         video = prefetched?.video
         var firstReady = true
@@ -3483,7 +3500,7 @@ class MainActivity : Activity() {
         // Closing an idle TLS connection can write close_notify; keep it off the UI thread.
         networkCleanup.execute {
             http.dispatcher.cancelAll()
-            http.connectionPool.evictAll()
+            if (http.connectionPool !== prefetchPool) http.connectionPool.evictAll()
             http.dispatcher.executorService.shutdown()
         }
     }
@@ -3599,7 +3616,9 @@ class MainActivity : Activity() {
         repository.http
             .newBuilder()
             .dispatcher(okhttp3.Dispatcher())
-            .connectionPool(okhttp3.ConnectionPool())
+            // Reuse CDN keep-alive connections across successive next-episode preparations instead
+            // of a cold TLS handshake each time; the dispatcher stays private for cancellation.
+            .connectionPool(prefetchPool)
             .build()
 
     private fun episodeSource(remote: RemoteVideo, id: String) =

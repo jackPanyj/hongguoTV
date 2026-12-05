@@ -417,7 +417,7 @@ internal class HomeFeedScreen(
                 checkBuffering(now)
                 ensureNextWorks()
                 prefetchUpcoming()
-                if (now - lastCheckpoint >= 5000) { remember(); lastCheckpoint = now }
+                if (now - lastCheckpoint >= PROGRESS_CHECKPOINT_MS) { remember(); lastCheckpoint = now }
                 main.postDelayed(this, 250)
             }
         }
