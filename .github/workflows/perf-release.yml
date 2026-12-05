@@ -22,6 +22,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Version from tag
         run: |
           set -euo pipefail
@@ -31,6 +32,10 @@ jobs:
             version="$(sed -n 's/.*versionName = .*?: "\([^"]*\)".*/\1/p' kotlin-tv/app/build.gradle.kts).dev${GITHUB_RUN_NUMBER}"
           fi
           [[ "$version" =~ ^[0-9][0-9A-Za-z.+-]*$ ]] || { echo "::error::Bad version '$version'"; exit 1; }
+          # What changed since the previous perf release, shown in the TV's update prompt.
+          prev="$(git describe --tags --abbrev=0 --match 'perf-v*' "$GITHUB_SHA^" 2>/dev/null || true)"
+          python3 .github/perf-notes.py "$prev" "$GITHUB_SHA" > "$RUNNER_TEMP/notes.txt"
+          echo "Changes since ${prev:-the beginning}:"; cat "$RUNNER_TEMP/notes.txt"
           # Above the official 51 and rising with every run, so each release installs over the last.
           echo "HONGGUOTV_VERSION_NAME=$version" >> "$GITHUB_ENV"
           echo "HONGGUOTV_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
@@ -85,7 +90,7 @@ jobs:
             || { echo "::error::Unexpected APK identity: $pkg $code $name $min"; exit 1; }
           jq -n --arg pkg "$pkg" --argjson code "$code" --arg name "$name" --argjson min "$min" \
             --arg tag "perf-v$v" --arg file "$(basename "$apk")" --argjson size "$(stat -c %s "$apk")" \
-            --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --arg notes "红果TV优化版 $name" \
+            --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --rawfile notes "$RUNNER_TEMP/notes.txt" \
             '{schema:1, packageName:$pkg, versionCode:$code, versionName:$name, minSdk:$min, tag:$tag,
               notes:$notes, apk:{name:$file, size:$size, sha256:$sha}}' > "$out/update.json"
           cat "$out/update.json"
@@ -102,9 +107,10 @@ jobs:
         run: |
           set -euo pipefail
           v="$HONGGUOTV_VERSION_NAME"
-          notes="$(printf '%s\n\n%s' \
+          notes="$(printf '%s\n\n%s\n\n%s\n%s' \
             '红果TV优化版：低配电视（32 位、小内存）优化 + 苹果风格界面。包名 com.hongguotv.nativeapp.perf，可与官方版同时安装。' \
-            '多数电视选 arm32-v7a；64 位盒子选 arm64-v8a；不确定就用 universal。SHA256SUMS 用于校验。')"
+            '多数电视选 arm32-v7a；64 位盒子选 arm64-v8a；不确定就用 universal。SHA256SUMS 用于校验。' \
+            '本次更新：' "$(cat "$RUNNER_TEMP/notes.txt")")"
           gh release create "$GITHUB_REF_NAME" "$DIST"/* -R "$GITHUB_REPOSITORY" \
             --title "红果TV优化版 $v" --notes "$notes" --generate-notes
       - name: Remove signing key
