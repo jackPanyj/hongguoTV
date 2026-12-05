@@ -41,6 +41,17 @@ internal object TvVisual {
             }
         }
         dialog.window?.setBackgroundDrawable(panel(context, modal = true))
+        // Some TV frameworks draw their own opaque panels over the window background.
+        fun frameworkPanel(name: String): View? {
+            val id = context.resources.getIdentifier(name, "id", "android")
+            return if (id == 0) null else dialog.findViewById(id)
+        }
+        frameworkPanel("parentPanel")?.apply {
+            background = panel(context)
+            for (part in listOf("topPanel", "contentPanel", "customPanel", "buttonPanel")) {
+                frameworkPanel(part)?.background = null
+            }
+        }
         dialog.window?.setDimAmount(.6f)
         focusPositive(dialog)
     }
