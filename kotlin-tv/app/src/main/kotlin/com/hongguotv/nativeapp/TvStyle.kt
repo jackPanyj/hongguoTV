@@ -85,29 +85,58 @@ object TvStyle {
             setStroke((2 * context.resources.displayMetrics.density).toInt(), border)
         }
 
-    private data class CardKey(val fill: Int, val stroke: Int, val density: Float)
+    private data class CardKey(val fill: Int, val stroke: Int, val strokeWidth: Int, val radius: Float)
     private val cards = HashMap<CardKey, android.graphics.drawable.Drawable.ConstantState>()
+    private val pills = HashMap<Int, android.graphics.drawable.Drawable.ConstantState>()
+
+    /** Capsule radius: GradientDrawable clamps it to half the shorter side. */
+    private const val CAPSULE_DP = 999f
 
     /**
-     * Focus moves repaint every visible card. Building the gradient once per (theme, state) and
-     * handing out light copies from its ConstantState avoids a fresh GradientDrawable state per
+     * Focus moves repaint every visible card. Building the gradient once per (theme, state, kind)
+     * and handing out light copies from its ConstantState avoids a fresh GradientDrawable state per
      * card per key press; each view still gets its own Drawable for bounds.
+     * Focused = [focus] fill (posters keep their image: transparent fill + 2dp [focus] ring);
+     * selected but unfocused = [raised]; no accent stroke anywhere.
      */
-    fun card(context: Context, focused: Boolean, selected: Boolean = false): android.graphics.drawable.Drawable {
+    internal fun card(
+        context: Context, focused: Boolean, selected: Boolean = false, kind: FocusKind = FocusKind.BUTTON,
+    ): android.graphics.drawable.Drawable {
         val density = context.resources.displayMetrics.density
+        val poster = kind == FocusKind.POSTER
+        val radiusDp = when (kind) {
+            FocusKind.POSTER, FocusKind.EPISODE, FocusKind.ROW -> 12f
+            FocusKind.BUTTON, FocusKind.RAIL -> CAPSULE_DP
+        }
         val key = CardKey(
-            if (focused || selected) raised else surface,
-            if (focused) text else Color.TRANSPARENT,
-            density,
+            fill = when {
+                focused -> if (poster) Color.TRANSPARENT else focus
+                selected -> raised
+                else -> surface
+            },
+            stroke = if (focused && poster) focus else Color.TRANSPARENT,
+            strokeWidth = if (focused && poster) maxOf(1, (2 * density).toInt()) else 0,
+            radius = radiusDp * density,
         )
         val state = cards.getOrPut(key) {
             GradientDrawable().apply {
                 setColor(key.fill)
-                cornerRadius = 7 * density
-                setStroke(maxOf(1, (2 * density).toInt()), key.stroke)
+                cornerRadius = key.radius
+                if (key.strokeWidth > 0) setStroke(key.strokeWidth, key.stroke)
             }.constantState!!
         }
         // No mutate(): callers never recolor a card, so copies can share the immutable state.
+        return state.newDrawable(context.resources)
+    }
+
+    /** Fully rounded capsule of one color, cached per color. */
+    fun pill(context: Context, color: Int): android.graphics.drawable.Drawable {
+        val state = pills.getOrPut(color) {
+            GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = CAPSULE_DP * context.resources.displayMetrics.density
+            }.constantState!!
+        }
         return state.newDrawable(context.resources)
     }
 }

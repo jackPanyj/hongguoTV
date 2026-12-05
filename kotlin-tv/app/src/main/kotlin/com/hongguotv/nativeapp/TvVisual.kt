@@ -17,9 +17,11 @@ internal object TvVisual {
     val primary get() = TvStyle.text
     val focusedValue get() = TvStyle.text
 
+    /** Glass-like solid panel: dark gray at 92% (white at 92% in the light theme), 16dp corners. */
     fun panel(context: Context, modal: Boolean = false) = TvStyle.shape(
-        context, TvStyle.surface,
-        if (modal) TvStyle.outline else Color.TRANSPARENT, radius = 10,
+        context,
+        if (TvStyle.current.id == "light") Color.argb(235, 255, 255, 255) else Color.argb(235, 40, 40, 44),
+        if (modal) TvStyle.outline else Color.TRANSPARENT, radius = 16,
     )
 
     fun styleAlertDialog(dialog: AlertDialog) {
@@ -42,16 +44,12 @@ internal object TvVisual {
     }
 
     fun row(context: Context, focused: Boolean, selected: Boolean = false, category: Boolean = false): Drawable =
-        TvStyle.shape(context,
-            if (focused) TvStyle.raised else if (selected || category) TvStyle.surface else Color.TRANSPARENT,
-            if (focused) TvStyle.text else if (selected) TvStyle.accent else Color.TRANSPARENT,
-            radius = 7)
+        if (focused || selected || category) TvStyle.card(context, focused, selected, FocusKind.ROW)
+        else TvStyle.shape(context, Color.TRANSPARENT, radius = 12)
 
     fun tab(context: Context, focused: Boolean, selected: Boolean): Drawable =
-        TvStyle.shape(context,
-            if (focused) TvStyle.raised else if (selected) TvStyle.surface else Color.TRANSPARENT,
-            if (focused) TvStyle.text else if (selected) TvStyle.accent else Color.TRANSPARENT,
-            radius = 7)
+        if (focused || selected) TvStyle.card(context, focused, selected, FocusKind.BUTTON)
+        else TvStyle.pill(context, Color.TRANSPARENT)
 
     fun backdrop(context: Context): Drawable = android.graphics.drawable.ColorDrawable(TvStyle.background)
 
