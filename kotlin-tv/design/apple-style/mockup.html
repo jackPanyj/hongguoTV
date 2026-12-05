@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>红果TV · 苹果风格示意</title>
+<style>
+  :root {
+    --bg: #000;
+    --elev1: rgba(255,255,255,.07);
+    --elev2: rgba(255,255,255,.12);
+    --glass: rgba(40,40,44,.62);
+    --text: #F5F5F7;
+    --sec: rgba(235,235,245,.62);
+    --ter: rgba(235,235,245,.36);
+    --accent: #FF5A4E;
+    --green: #30D158;
+    --sep: rgba(84,84,88,.45);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
+    background: #1b1b1f; color: var(--text); padding: 28px 32px 60px;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1 { font-size: 22px; font-weight: 600; margin-bottom: 4px; }
+  .lead { color: #a1a1a6; font-size: 14px; margin-bottom: 26px; }
+  .shot { margin-bottom: 40px; }
+  .shot h2 { font-size: 16px; font-weight: 600; margin-bottom: 4px; }
+  .shot p.note { color: #a1a1a6; font-size: 13px; margin-bottom: 12px; max-width: 960px; line-height: 1.55; }
+  .tv {
+    width: 960px; height: 540px; border-radius: 14px; overflow: hidden; position: relative;
+    background: var(--bg); box-shadow: 0 20px 60px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06);
+    display: flex;
+  }
+
+  /* ---------- sidebar (kept, restyled) ---------- */
+  .side {
+    width: 168px; padding: 22px 12px; display: flex; flex-direction: column; gap: 4px;
+    background: linear-gradient(180deg, rgba(28,28,30,.92), rgba(18,18,20,.92));
+    border-right: 1px solid rgba(255,255,255,.05); position: relative; z-index: 2;
+  }
+  .logo { display: flex; align-items: center; gap: 9px; margin: 0 6px 22px; }
+  .logo i {
+    width: 34px; height: 34px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #ff8a73, #e8392d 70%);
+    display: grid; place-items: center; font-style: normal; font-size: 14px;
+  }
+  .logo b { font-size: 16px; font-weight: 700; letter-spacing: .2px; }
+  .nav {
+    height: 36px; border-radius: 18px; padding: 0 14px; display: flex; align-items: center; gap: 10px;
+    font-size: 14px; color: var(--sec);
+  }
+  .nav .ic { width: 16px; text-align: center; opacity: .9; }
+  .nav.sel { color: var(--text); background: var(--elev2); }
+  .nav.focus { color: #000; background: #fff; font-weight: 600; box-shadow: 0 6px 18px rgba(0,0,0,.45); transform: scale(1.04); }
+  .side .spacer { flex: 1; }
+
+  .main { flex: 1; position: relative; overflow: hidden; }
+
+  /* ---------- shared bits ---------- */
+  .cap {
+    height: 34px; padding: 0 18px; border-radius: 17px; display: inline-flex; align-items: center; gap: 7px;
+    font-size: 14px; font-weight: 600; background: var(--elev2); color: var(--text);
+  }
+  .cap.focus { background: #fff; color: #000; transform: scale(1.06); box-shadow: 0 8px 22px rgba(0,0,0,.5); }
+  .poster {
+    border-radius: 12px; background-size: cover; background-position: center; position: relative;
+    box-shadow: 0 6px 16px rgba(0,0,0,.4);
+  }
+  .poster.focus { transform: scale(1.08); box-shadow: 0 18px 36px rgba(0,0,0,.7), 0 0 0 2px rgba(255,255,255,.9); z-index: 2; }
+  .row-title { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+  .progress { position: absolute; left: 8px; right: 8px; bottom: 8px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.28); }
+  .progress span { display: block; height: 100%; border-radius: 2px; background: #fff; }
+  .caption { font-size: 12.5px; margin-top: 8px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .caption small { display: block; color: var(--ter); font-size: 11.5px; margin-top: 2px; }
+
+  /* ---------- home ---------- */
+  .hero { position: absolute; inset: 0 0 auto 0; height: 300px; }
+  .hero .bd {
+    position: absolute; inset: -30px; background: url(./lhxy-big.png) center 30%/cover;
+    filter: blur(28px) saturate(1.3) brightness(.65);
+  }
+  .hero::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(90deg, rgba(0,0,0,.82) 0%, rgba(0,0,0,.35) 60%, rgba(0,0,0,.1) 100%),
+                linear-gradient(180deg, rgba(0,0,0,0) 55%, #000 100%);
+  }
+  .hero .art {
+    position: absolute; right: 44px; top: 34px; width: 150px; height: 214px; z-index: 1;
+    border-radius: 14px; background: url(./lhxy-big.png) center/cover; box-shadow: 0 20px 44px rgba(0,0,0,.6);
+  }
+  .hero .copy { position: absolute; left: 40px; top: 46px; z-index: 1; max-width: 520px; }
+  .eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .6px; color: var(--accent); margin-bottom: 8px; }
+  .hero h3 { font-size: 32px; font-weight: 700; letter-spacing: -.3px; line-height: 1.15; }
+  .meta { font-size: 13px; color: var(--sec); margin: 10px 0 0; }
+  .meta b { color: var(--text); font-weight: 600; }
+  .hero .actions { display: flex; gap: 12px; margin-top: 22px; }
+  .shelf { position: absolute; left: 40px; right: 0; top: 282px; z-index: 1; }
+  .shelf .items { display: flex; gap: 20px; }
+  .shelf .it { width: 120px; }
+  .shelf .poster { width: 120px; height: 170px; }
+  .ph1 { background: linear-gradient(160deg,#3b2a5c,#141020); }
+  .ph2 { background: linear-gradient(160deg,#5c3a2a,#1c120c); }
+  .ph3 { background: linear-gradient(160deg,#2a4a5c,#0c161c); }
+  .ph4 { background: linear-gradient(160deg,#4a5c2a,#151c0c); }
+  .ph .t { position: absolute; left: 10px; bottom: 12px; right: 10px; font-size: 13px; font-weight: 700; text-shadow: 0 1px 4px rgba(0,0,0,.6); }
+
+  /* ---------- detail ---------- */
+  .detail .bd {
+    position: absolute; inset: -40px; background: url(./lhxy-big.png) center 25%/cover;
+    filter: blur(36px) saturate(1.25) brightness(.5);
+  }
+  .detail::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(90deg, rgba(0,0,0,.75), rgba(0,0,0,.25)), linear-gradient(180deg, rgba(0,0,0,0) 40%, rgba(0,0,0,.92) 78%);
+  }
+  .detail .wrap { position: absolute; inset: 0; z-index: 1; padding: 34px 40px; }
+  .detail .top { display: flex; gap: 28px; }
+  .detail .cover { width: 138px; height: 196px; border-radius: 14px; background: url(./lhxy-big.png) center/cover; box-shadow: 0 18px 40px rgba(0,0,0,.6); flex: none; }
+  .detail h3 { font-size: 30px; font-weight: 700; letter-spacing: -.3px; }
+  .tags { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .tag { font-size: 12px; color: var(--sec); padding: 3px 10px; border-radius: 10px; background: rgba(255,255,255,.1); }
+  .syn { font-size: 13.5px; color: var(--sec); line-height: 1.6; margin-top: 12px; max-width: 560px;
+         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .detail .actions { display: flex; gap: 12px; margin-top: 16px; }
+  .icbtn { width: 34px; height: 34px; border-radius: 50%; background: var(--elev2); display: grid; place-items: center; font-size: 15px; }
+  .seg { display: inline-flex; padding: 3px; border-radius: 12px; background: rgba(255,255,255,.08); margin-top: 26px; }
+  .seg span { font-size: 12.5px; padding: 6px 14px; border-radius: 9px; color: var(--sec); }
+  .seg span.on { background: rgba(255,255,255,.22); color: var(--text); font-weight: 600; }
+  .eps { display: flex; gap: 12px; margin-top: 14px; }
+  .ep {
+    width: 74px; height: 50px; border-radius: 12px; background: rgba(255,255,255,.1);
+    display: grid; place-items: center; font-size: 16px; font-weight: 600; position: relative;
+  }
+  .ep.cur::after { content: "在看"; position: absolute; bottom: 4px; font-size: 9.5px; color: var(--accent); font-weight: 600; }
+  .ep.cur { padding-bottom: 8px; }
+  .ep.focus { background: #fff; color: #000; transform: scale(1.1); box-shadow: 0 10px 24px rgba(0,0,0,.6); }
+  .ep.watched { color: var(--ter); }
+
+  /* ---------- settings ---------- */
+  .settings { display: flex; padding: 30px 34px 0 30px; gap: 26px; position: absolute; inset: 0; }
+  .settings h3 { font-size: 26px; font-weight: 700; margin: 0 0 16px 4px; }
+  .cats { width: 190px; flex: none; }
+  .cat { height: 40px; border-radius: 12px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; color: var(--sec); margin-bottom: 4px; }
+  .cat.sel { background: var(--elev2); color: var(--text); font-weight: 600; }
+  .cat .chev { color: var(--ter); }
+  .groups { flex: 1; overflow: hidden; }
+  .ghead { font-size: 11.5px; letter-spacing: .4px; color: var(--ter); margin: 0 0 7px 14px; }
+  .group { border-radius: 14px; background: rgba(255,255,255,.075); margin-bottom: 18px; overflow: hidden; }
+  .cell { height: 44px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; font-size: 14px; position: relative; }
+  .cell + .cell::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--sep); }
+  .cell .v { color: var(--sec); display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+  .cell .v .chev { color: var(--ter); }
+  .cell.focus { background: #fff; color: #000; border-radius: 12px; transform: scale(1.02); box-shadow: 0 8px 20px rgba(0,0,0,.5); }
+  .cell.focus .v, .cell.focus .chev { color: rgba(0,0,0,.55); }
+  .cell.focus::before, .cell.focus + .cell::before { display: none; }
+  .sw { width: 42px; height: 25px; border-radius: 13px; background: rgba(120,120,128,.36); position: relative; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 21px; height: 21px; border-radius: 50%; background: #fff; box-shadow: 0 2px 5px rgba(0,0,0,.3); }
+  .sw.on { background: var(--green); }
+  .sw.on::after { left: 19px; }
+  .foot { font-size: 11.5px; color: var(--ter); margin: -10px 14px 18px; line-height: 1.5; }
+
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12.5px; color: #a1a1a6; margin-top: 10px; }
+  .legend b { color: #fff; font-weight: 600; }
+</style>
+</head>
+<body>
+  <h1>红果TV · 苹果风格示意（v1）</h1>
+  <p class="lead">深色为主，保留左侧栏。白色高亮 = 当前遥控器焦点（会轻微放大并带阴影）。海报用的是电视上的真实封面截图，所以略糊。</p>
+
+  <!-- ================= HOME ================= -->
+  <section class="shot">
+    <h2>① 首页</h2>
+    <p class="note">顶部换成大幅"接着上次的故事"海报区：背景是封面的模糊大图（每张图只算一次模糊，不是实时模糊，低配电视也扛得住）。下面一排海报圆角 12px，焦点那张放大 1.08 倍、带白边和阴影。</p>
+    <div class="tv">
+      <div class="side">
+        <div class="logo"><i>▶</i><b>红果TV</b></div>
+        <div class="nav focus"><span class="ic">⌂</span>首页</div>
+        <div class="nav"><span class="ic">▷</span>随心看</div>
+        <div class="nav"><span class="ic">▦</span>找剧</div>
+        <div class="nav"><span class="ic">⌕</span>搜索</div>
+        <div class="nav"><span class="ic">▮</span>排行榜</div>
+        <div class="nav"><span class="ic">◯</span>我的</div>
+        <div class="spacer"></div>
+        <div class="nav"><span class="ic">⌗</span>扫码</div>
+        <div class="nav"><span class="ic">⚙</span>设置</div>
+      </div>
+      <div class="main">
+        <div class="hero">
+          <div class="bd"></div>
+          <div class="art"></div>
+          <div class="copy">
+            <div class="eyebrow">接着上次的故事</div>
+            <h3>灵葫仙缘：凡夫问道第二季</h3>
+            <div class="meta"><b>第 4 集</b> · 剩余 2 分钟 · 玄幻 · 237 集</div>
+            <div class="actions">
+              <span class="cap">▶&nbsp; 继续观看</span>
+              <span class="cap">查看详情</span>
+              <span class="cap" style="width:34px;padding:0;justify-content:center">＋</span>
+            </div>
+          </div>
+        </div>
+        <div class="shelf">
+          <div class="row-title">接着看</div>
+          <div class="items">
+            <div class="it"><div class="poster focus" style="background-image:url(./lhxy.png)"><div class="progress"><span style="width:30%"></span></div></div><div class="caption">灵葫仙缘：凡夫问道第二季<small>第 4 集 · 00:13</small></div></div>
+            <div class="it"><div class="poster" style="background-image:url(./wxbz.png)"><div class="progress"><span style="width:85%"></span></div></div><div class="caption">无限白粥，朕可是忠臣啊<small>第 2 集 · 02:11</small></div></div>
+            <div class="it"><div class="poster ph ph1"><div class="t">推荐短剧</div></div><div class="caption">为你推荐<small>都市 · 80 集</small></div></div>
+            <div class="it"><div class="poster ph ph2"><div class="t">推荐短剧</div></div><div class="caption">为你推荐<small>古装 · 60 集</small></div></div>
+            <div class="it"><div class="poster ph ph3"><div class="t">推荐短剧</div></div><div class="caption">为你推荐<small>悬疑 · 72 集</small></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= DETAIL ================= -->
+  <section class="shot">
+    <h2>② 剧集详情</h2>
+    <p class="note">整页用封面模糊图打底，大标题 + 胶囊标签 + 两行简介。按钮改成胶囊；"1-20 / 21-40…"变成 iOS 那种分段选择器；选集是圆角块，看过的集变灰，正在看的那集标"在看"。</p>
+    <div class="tv">
+      <div class="main detail">
+        <div class="bd"></div>
+        <div class="wrap">
+          <div class="top">
+            <div class="cover"></div>
+            <div>
+              <h3>灵葫仙缘：凡夫问道第二季</h3>
+              <div class="tags"><span class="tag">237 集</span><span class="tag">玄幻</span><span class="tag">玄幻仙侠</span><span class="tag">空间</span><span class="tag">大男主</span><span class="tag">古代</span></div>
+              <div class="syn">别人穿越修仙，二狗子原地修仙——还是被老骗子忽悠的那种。一个连猪食都要偷吃的苦命庄稼汉，意外捡到神葫芦，水能种地、能疗伤，还能随心变大变小。他不想争霸，不想长生，只想当地主娶媳妇……</div>
+              <div class="actions">
+                <span class="cap focus">▶&nbsp; 继续第 4 集</span>
+                <span class="cap">评论</span>
+                <span class="icbtn">＋</span>
+                <span class="icbtn">⋯</span>
+              </div>
+            </div>
+          </div>
+          <div class="seg"><span class="on">1–20</span><span>21–40</span><span>41–60</span><span>61–80</span><span>81–100</span><span>101–120</span><span>…</span></div>
+          <div class="eps">
+            <div class="ep watched">1</div><div class="ep watched">2</div><div class="ep watched">3</div>
+            <div class="ep cur">4</div><div class="ep">5</div><div class="ep">6</div><div class="ep">7</div><div class="ep">8</div><div class="ep">9</div>
+          </div>
+          <div class="row-title" style="margin-top:26px">相关推荐</div>
+          <div style="display:flex;gap:16px">
+            <div class="poster" style="width:150px;height:84px;background-image:url(./lhxy-big.png);background-position:center 20%"></div>
+            <div class="poster ph ph1" style="width:150px;height:84px"><div class="t">灵葫仙缘：凡夫问道</div></div>
+            <div class="poster ph ph3" style="width:150px;height:84px"><div class="t">灵葫仙缘 第三季</div></div>
+            <div class="poster ph ph2" style="width:150px;height:84px"><div class="t">葫中藏尽世间粮</div></div>
+            <div class="poster ph ph4" style="width:150px;height:84px"><div class="t">林海雪原我躺平</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= SETTINGS ================= -->
+  <section class="shot">
+    <h2>③ 设置</h2>
+    <p class="note">iOS 设置那种"分组列表"：圆角分组、灰色小标题、右侧灰字是当前值、开关用苹果绿。焦点行整行变白。左侧栏里当前页用浅灰胶囊标出，焦点在哪就是白色。</p>
+    <div class="tv">
+      <div class="side">
+        <div class="logo"><i>▶</i><b>红果TV</b></div>
+        <div class="nav"><span class="ic">⌂</span>首页</div>
+        <div class="nav"><span class="ic">▷</span>随心看</div>
+        <div class="nav"><span class="ic">▦</span>找剧</div>
+        <div class="nav"><span class="ic">⌕</span>搜索</div>
+        <div class="nav"><span class="ic">▮</span>排行榜</div>
+        <div class="nav"><span class="ic">◯</span>我的</div>
+        <div class="spacer"></div>
+        <div class="nav"><span class="ic">⌗</span>扫码</div>
+        <div class="nav sel"><span class="ic">⚙</span>设置</div>
+      </div>
+      <div class="main">
+        <div class="settings">
+          <div class="cats">
+            <h3>设置</h3>
+            <div class="cat">检查更新<span class="chev">›</span></div>
+            <div class="cat sel">播放<span class="chev">›</span></div>
+            <div class="cat">外观与操作<span class="chev">›</span></div>
+            <div class="cat">账户<span class="chev">›</span></div>
+            <div class="cat">关于应用<span class="chev">›</span></div>
+          </div>
+          <div class="groups">
+            <div style="height:46px"></div>
+            <div class="ghead">画质</div>
+            <div class="group">
+              <div class="cell">默认清晰度<span class="v">720P <span class="chev">›</span></span></div>
+              <div class="cell">自动降低清晰度<span class="sw on"></span></div>
+              <div class="cell focus">解码方式<span class="v">硬解优先 <span class="chev">›</span></span></div>
+            </div>
+            <div class="ghead">播放</div>
+            <div class="group">
+              <div class="cell">默认倍速<span class="v">1× <span class="chev">›</span></span></div>
+              <div class="cell">自动连播<span class="sw on"></span></div>
+              <div class="cell">显示网速<span class="sw"></span></div>
+            </div>
+            <div class="ghead">存储</div>
+            <div class="group">
+              <div class="cell">清除视频缓存<span class="v">已用 13MB / 1GB <span class="chev">›</span></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="legend">
+    <span><b>配色</b> 纯黑底 + 半透明灰面板，强调色保留红果红</span>
+    <span><b>字体</b> 系统黑体，大标题加粗、正文灰阶分层</span>
+    <span><b>圆角</b> 卡片 12–14px，按钮全胶囊</span>
+    <span><b>焦点</b> 变白 + 放大 1.04–1.1 + 阴影，120ms</span>
+  </div>
+  <script>
+    function fit() {
+      const z = Math.min(1, (document.documentElement.clientWidth - 64) / 960);
+      document.querySelectorAll('.tv').forEach(t => t.style.zoom = z);
+    }
+    addEventListener('resize', fit); fit();
+  </script>
+</body>
+</html>
