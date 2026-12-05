@@ -10,7 +10,6 @@ import android.view.KeyEvent
 import android.view.View
 import android.widget.*
 import com.hongguotv.core.Series
-import kotlin.math.roundToInt
 
 /** Fixed text slots keep D-pad movement from resizing the content below the preview. */
 class SeriesPreview(context: Context) : LinearLayout(context) {
@@ -66,7 +65,7 @@ class HomeScreen(
     context: Context,
     private val top: View,
     private val loadCover: (ImageView, String) -> Unit,
-    private val selected: (Series, String) -> Unit,
+    private val selected: (Series, String, String, Entry?) -> Unit,
     private val open: (Series, Boolean) -> Unit,
     private val actions: (Series, View) -> Unit,
     private val remember: (String) -> Unit,
@@ -96,13 +95,17 @@ class HomeScreen(
 
     private data class Card(
         val key: String,
+        val shelfTitle: String,
         val view: LinearLayout,
+        val poster: FrameLayout,
         val image: ImageView?,
         val title: TextView,
         val label: TextView,
         val progress: ProgressBar?,
         var entry: Entry?,
         var pending: Boolean = false,
+        /** Built on first focus and reused, so key presses never allocate a ring. */
+        var ring: android.graphics.drawable.Drawable? = null,
     )
 
     private data class Row(
@@ -112,11 +115,10 @@ class HomeScreen(
         val cards: List<Card>,
     )
 
-    private val accent get() = TvStyle.accent
-
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
-    private fun shape(focus: Boolean) = TvStyle.card(context, focus)
+    /** Left/right inset of rows and copy: the screen spans the full body width (hero bleed). */
+    private val inset get() = dp(32)
 
     private fun label(value: String, size: Float, color: Int = TvStyle.text) =
         TextView(context).apply {
@@ -139,6 +141,11 @@ class HomeScreen(
                 }
             }
 
+            override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+                super.onScrollChanged(l, t, oldl, oldt)
+                onScroll?.invoke()
+            }
+
             override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int {
                 val section = leading?.takeIf { it.hasFocus() }
                 // The action buttons sit at the bottom of the banner. Reveal its title and
@@ -151,7 +158,12 @@ class HomeScreen(
             isVerticalScrollBarEnabled = false
             clipToPadding = false
         }
-    private val contents = LinearLayout(context).apply { orientation = VERTICAL }
+    // Bottom room: the screen also bleeds over the shell's bottom padding, so the first shelf
+    // fits under the hero on a 540dp screen; the last item still stops short of the edge.
+    private val contents = LinearLayout(context).apply {
+        orientation = VERTICAL
+        setPadding(0, 0, 0, (16 * resources.displayMetrics.density).toInt())
+    }
     private val rows = mutableListOf<Row>()
     private val cards = linkedMapOf<String, Card>()
     private var shelves = emptyList<Shelf>()
@@ -160,8 +172,19 @@ class HomeScreen(
     private var lastFocus = ""
     private var sideEntry: View? = null
     private var leading: HomeSpotlight? = null
+    private var leadingTakesFocus = true
 
-    internal fun setLeadingSection(view: HomeSpotlight?) { leading = view }
+    /** Runs on every vertical scroll of the shelves (e.g. to notice the hero coming back). */
+    var onScroll: (() -> Unit)? = null
+
+    /**
+     * [takesInitialFocus]: with no remembered position, focus starts on the hero's play button
+     * (the old resume banner behavior) instead of the first poster.
+     */
+    internal fun setLeadingSection(view: HomeSpotlight?, takesInitialFocus: Boolean = true) {
+        leading = view
+        leadingTakesFocus = takesInitialFocus
+    }
 
     fun setSideEntry(view: View) { sideEntry = view }
     private var lastRow: String? = null
@@ -236,7 +259,7 @@ class HomeScreen(
     }
 
     fun refreshSelection() {
-        cards[lastFocus]?.entry?.let { selected(it.series, it.label) }
+        cards[lastFocus]?.let { card -> card.entry?.let { selected(it.series, it.label, card.shelfTitle, it) } }
     }
 
     /** Retry visible cover requests after the owner cancels work for a page or lifecycle change. */
@@ -258,7 +281,8 @@ class HomeScreen(
         val ticket = revision
         restoring = true
         contents.removeAllViews()
-        leading?.let { contents.addView(it, LayoutParams(-1, -2).apply { bottomMargin = dp(16) }) }
+        // The first shelf tucks 18dp into the hero's bottom fade, as in the mockup.
+        leading?.let { contents.addView(it, LayoutParams(-1, it.heroHeight).apply { bottomMargin = -dp(18) }) }
         rows.clear()
         cards.clear()
         moreButton = null
@@ -271,37 +295,36 @@ class HomeScreen(
                     LinearLayout(context).apply {
                         orientation = HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
-                        setPadding(dp(2), dp(4), dp(2), dp(9))
+                        setPadding(inset, dp(4), inset, 0)
                     }
                 heading.addView(
-                    View(context).apply { background = TvStyle.shape(context, accent, radius = 2) },
-                    LayoutParams(dp(3), dp(14)).apply { rightMargin = dp(8) },
-                )
-                heading.addView(
-                    label(shelf.title, 16f).apply { setTypeface(null, Typeface.BOLD) },
+                    label(shelf.title, 15f).apply {
+                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    },
                     LayoutParams(0, -2, 1f),
                 )
-                heading.addView(label("左右选剧  ·  上下切换分区", 10f, TvStyle.muted))
+                heading.addView(label("左右选剧  ·  上下切换分区", 10f, TvStyle.tertiary))
                 block.addView(heading)
+                // Focused posters grow 1.08x: the padding leaves room on every side and no
+                // container between the poster and the padding clips it (Review Focus #2).
                 val horizontal =
                     HorizontalScrollView(context).apply {
                         isHorizontalScrollBarEnabled = false
+                        clipChildren = false
                         clipToPadding = false
-                        setPadding(dp(2), dp(2), dp(2), dp(2))
+                        setPadding(inset, dp(10), inset, dp(10))
                     }
                 val line =
                     LinearLayout(context).apply {
                         orientation = HORIZONTAL
                         gravity = Gravity.TOP
+                        clipChildren = false
+                        clipToPadding = false
                     }
                 horizontal.addView(line)
                 block.addView(horizontal)
                 val rowCards = mutableListOf<Card>()
                 fun addCard(entry: Entry?, moreAction: (() -> Unit)? = null) {
-                    val width =
-                        ((resources.displayMetrics.widthPixels - dp(160) - dp(56)) / 5)
-                            .toInt()
-                            .coerceAtLeast(dp(100))
                     val key =
                         if (entry != null) "${shelf.key}:${entry.series.id}"
                         else "${shelf.key}:more"
@@ -312,8 +335,12 @@ class HomeScreen(
                             tag = key
                             isFocusable = true
                             isFocusableInTouchMode = true
-                            setPadding(dp(4), dp(4), dp(4), dp(8))
-                            background = shape(false)
+                        }
+                    // Rounded artwork: the cached surface shape doubles as the clip outline.
+                    val poster =
+                        FrameLayout(context).apply {
+                            background = TvStyle.card(context, false, kind = FocusKind.POSTER)
+                            clipToOutline = true
                         }
                     val image =
                         if (entry != null)
@@ -322,24 +349,10 @@ class HomeScreen(
                                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                             }
                         else null
-                    view.addView(
+                    poster.addView(
                         image ?: label("›", 36f).apply { gravity = Gravity.CENTER },
-                        LayoutParams(-1, ((width - dp(8)) / TvStyle.POSTER_ASPECT).roundToInt()),
+                        FrameLayout.LayoutParams(-1, -1),
                     )
-                    val title =
-                        label(entry?.series?.title ?: "查看全部", 14f).apply {
-                            minLines = 2
-                            maxLines = 2
-                            ellipsize = TextUtils.TruncateAt.END
-                            setPadding(dp(3), dp(5), dp(3), 0)
-                        }
-                    val badge =
-                        label(entry?.label ?: shelf.title, 12f, TvStyle.muted).apply {
-                            minLines = 1
-                            maxLines = 1
-                            ellipsize = TextUtils.TruncateAt.END
-                            setPadding(dp(3), dp(2), 0, 0)
-                        }
                     val progress =
                         ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
                             .apply {
@@ -347,12 +360,32 @@ class HomeScreen(
                                 progress = entry?.progress ?: 0
                                 visibility = if (entry?.progress == null) INVISIBLE else VISIBLE
                                 progressTintList =
-                                    android.content.res.ColorStateList.valueOf(accent)
+                                    android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+                                progressBackgroundTintList =
+                                    android.content.res.ColorStateList.valueOf(0x47FFFFFF)
                             }
-                    view.addView(title)
-                    view.addView(badge)
-                    view.addView(progress, LayoutParams(-1, dp(3)).apply { topMargin = dp(4) })
-                    val card = Card(key, view, image, title, badge, progress, entry)
+                    poster.addView(
+                        progress,
+                        FrameLayout.LayoutParams(-1, dp(3), Gravity.BOTTOM).apply {
+                            leftMargin = dp(8)
+                            rightMargin = dp(8)
+                            bottomMargin = dp(8)
+                        },
+                    )
+                    view.addView(poster, LayoutParams(dp(120), dp(170)))
+                    val title =
+                        label(entry?.series?.title ?: "查看全部", 12.5f).apply {
+                            maxLines = 1
+                            ellipsize = TextUtils.TruncateAt.END
+                        }
+                    val badge =
+                        label(entry?.label ?: shelf.title, 11.5f, TvStyle.tertiary).apply {
+                            maxLines = 1
+                            ellipsize = TextUtils.TruncateAt.END
+                        }
+                    view.addView(title, LayoutParams(-1, -2).apply { topMargin = dp(8) })
+                    view.addView(badge, LayoutParams(-1, -2).apply { topMargin = dp(2) })
+                    val card = Card(key, shelf.title, view, poster, image, title, badge, progress, entry)
                     view.contentDescription =
                         entry?.let { "${shelf.title}，${it.series.title}，${it.label}" }
                             ?: "查看全部${shelf.title}"
@@ -379,36 +412,47 @@ class HomeScreen(
                             } else false
                         }
                     }
-                    view.setOnFocusChangeListener { _, focused ->
-                        view.background = shape(focused)
+                    TvFocus.apply(view, FocusKind.POSTER) { focused ->
+                        // The 2dp ring is a foreground so it sits over the artwork, not behind it.
+                        poster.foreground =
+                            if (focused)
+                                card.ring
+                                    ?: TvStyle.card(context, true, kind = FocusKind.POSTER).also { card.ring = it }
+                            else null
                         if (focused) {
                             lastFocus = key
                             remember(key)
-                            card.entry?.let { selected(it.series, it.label) }
+                            card.entry?.let { selected(it.series, it.label, shelf.title, it) }
                             if (!restoring) {
                                 loadNearbySelection()
                                 if (lastRow != shelf.key)
                                     scroll.post {
-                                        if (revision == ticket && view.hasFocus()) reveal(block)
+                                        if (revision == ticket && view.hasFocus()) {
+                                            // The first shelf keeps as much of the hero in view as
+                                            // fits; lower shelves scroll it away (spec 5.3).
+                                            if (leading != null && rows.firstOrNull()?.block === block)
+                                                scroll.smoothScrollTo(0, (block.bottom - scroll.height).coerceAtLeast(0))
+                                            else reveal(block)
+                                        }
                                     }
                             }
                             lastRow = shelf.key
                         }
                     }
-                    line.addView(view, LayoutParams(width, -1).apply { rightMargin = dp(14) })
+                    line.addView(view, LayoutParams(dp(120), -2).apply { rightMargin = dp(20) })
                     rowCards += card
                     cards[key] = card
                 }
                 shelf.entries.forEach { addCard(it) }
                 shelf.more?.let { action -> addCard(null, action) }
-                contents.addView(block, LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+                contents.addView(block, LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
                 rows += Row(shelf.key, block, horizontal, rowCards)
             }
         if (cards.isEmpty())
             contents.addView(
-                label("还没有本机记录，热门剧加载后可选择观看。", 15f).apply { setPadding(0, dp(16), 0, dp(16)) }
+                label("还没有本机记录，热门剧加载后可选择观看。", 15f).apply { setPadding(inset, dp(16), inset, dp(16)) }
             )
-        contents.addView(notice, LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        contents.addView(notice, LayoutParams(-1, -2).apply { topMargin = dp(10); leftMargin = inset; rightMargin = inset })
         val footer = mutableListOf<View>()
         if (more != null) {
             val next =
@@ -418,14 +462,14 @@ class HomeScreen(
                     isFocusable = true
                     isFocusableInTouchMode = true
                     setPadding(dp(12), dp(12), dp(12), dp(12))
-                    background = shape(false)
-                    setOnFocusChangeListener { _, f ->
-                        background = shape(f)
+                    background = TvStyle.card(context, false, kind = FocusKind.ROW)
+                    TvFocus.apply(this, FocusKind.ROW) { f ->
+                        setTextColor(if (f) TvStyle.onFocus else TvStyle.text)
                         if (f) lastFocus = tag.toString()
                     }
                     setOnClickListener { more() }
                 }
-            contents.addView(next, LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            contents.addView(next, LayoutParams(-1, -2).apply { topMargin = dp(8); leftMargin = inset; rightMargin = inset })
             footer += next
             moreButton = next
         }
@@ -462,7 +506,6 @@ class HomeScreen(
         if (requestFocus) target.requestFocus()
         post layout@{
             if (revision != ticket) return@layout
-            fitArtwork()
             post restore@{
                 if (revision != ticket) return@restore
                 if (previous != null) restoreOffsets(previous)
@@ -489,7 +532,7 @@ class HomeScreen(
     private fun target(key: String, position: Position?): View {
         leading?.let {
             if (key == "home:spotlight:detail") return it.detail
-            if (key == "home:spotlight:play" || key.isBlank() && position == null) return it.play
+            if (key == "home:spotlight:play" || key.isBlank() && position == null && leadingTakesFocus) return it.play
         }
         if (key == "home:more")
             moreButton?.let {
@@ -615,25 +658,7 @@ class HomeScreen(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w != oldw || h != oldh)
-            post {
-                fitArtwork()
-                loadNearbySelection()
-            }
-    }
-
-    private fun fitArtwork() {
-        rows.forEach { row ->
-            val cardWidth = row.cards.firstOrNull()?.view?.width ?: return@forEach
-            if (cardWidth <= 0) return@forEach
-            val imageHeight =
-                ((cardWidth - dp(8)).coerceAtLeast(1) / TvStyle.POSTER_ASPECT).roundToInt()
-            row.cards.forEach { card ->
-                card.view.getChildAt(0).let { artwork ->
-                    if (artwork.layoutParams.height != imageHeight)
-                        artwork.layoutParams = artwork.layoutParams.apply { height = imageHeight }
-                }
-            }
-        }
+            post { loadNearbySelection() }
     }
 
     fun firstId() = leading?.play?.id ?: rows.firstOrNull()?.cards?.firstOrNull()?.view?.id ?: moreButton?.id ?: top.id

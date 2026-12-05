@@ -276,8 +276,9 @@ class LeftRailNavigationTest {
         val activity = controller.get()
         try {
             val top = TextView(activity).apply { id = View.generateViewId(); isFocusable = true }
-            val home = HomeScreen(activity, top, { _, _ -> }, { _, _ -> }, { _, _ -> }, { _, _ -> }, {})
-            val spotlight = HomeSpotlight(activity, Series("1", "续播横幅测试"), "第 2 集", true, { _, _ -> }) {}
+            val home = HomeScreen(activity, top, { _, _ -> }, { _, _, _, _ -> }, { _, _ -> }, { _, _ -> }, {})
+            val spotlight = HomeSpotlight(activity, { _, _ -> }) { _, _ -> }
+            spotlight.show(HeroTarget(Series("1", "续播横幅测试"), "接着看", null), null)
             home.setLeadingSection(spotlight)
             activity.setContentView(home)
             home.render(listOf(HomeScreen.Shelf("hot", "热门发现",

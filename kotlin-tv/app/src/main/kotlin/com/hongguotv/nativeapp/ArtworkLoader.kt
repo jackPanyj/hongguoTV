@@ -307,6 +307,36 @@ class ArtworkLoader(context: Context) {
         }
     }
 
+    /** Any already-decoded bitmap for [url] (largest wins); never starts work. Thread-safe. */
+    internal fun cached(url: String): Bitmap? {
+        if (closed || url.isBlank()) return null
+        return cache.snapshot().entries
+            .filter { it.key.url == url && !it.value.isRecycled }
+            .maxByOrNull { it.key.width * it.key.height }
+            ?.value
+    }
+
+    /**
+     * Blocking, view-less decode of a small cover (disk cache first, then network). For callers
+     * already on a background thread, e.g. the home hero blur; the result is memory-cached under
+     * the same key a CENTER_CROP view of that size would use.
+     */
+    internal fun decodeSmall(url: String, widthPx: Int, heightPx: Int): Bitmap? {
+        if (closed || url.isBlank() || widthPx <= 0 || heightPx <= 0) return null
+        val key = Key(url, widthPx, heightPx, crop = true)
+        cache.get(key)?.let { return it }
+        val bitmap =
+            try {
+                fetch(Job(key, owner, PRIORITY_PREFETCH, 0))
+            } catch (_: Exception) {
+                null
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+        if (bitmap != null && !closed) cache.put(key, bitmap)
+        return bitmap
+    }
+
     fun cancelAll(clearMemory: Boolean = false) = cancelPage(clearMemory)
 
     @Suppress("DEPRECATION") // Android 8 devices still report the running-memory pressure levels.

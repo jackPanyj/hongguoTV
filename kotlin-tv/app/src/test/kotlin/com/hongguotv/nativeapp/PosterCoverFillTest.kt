@@ -307,7 +307,7 @@ class PosterCoverFillTest {
         try {
             val upper = TextView(activity).apply { id = View.generateViewId(); isFocusable = true }
             val home =
-                HomeScreen(activity, upper, { _, _ -> }, { _, _ -> }, { _, _ -> }, { _, _ -> }, {})
+                HomeScreen(activity, upper, { _, _ -> }, { _, _, _, _ -> }, { _, _ -> }, { _, _ -> }, {})
             activity.setContentView(home)
             home.render(
                 listOf(

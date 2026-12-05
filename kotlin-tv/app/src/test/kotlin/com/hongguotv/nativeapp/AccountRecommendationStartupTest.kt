@@ -71,7 +71,13 @@ class AccountRecommendationStartupTest {
             assertNotNull(scrollParent(resumeCard))
             assertSame("Resume and popular shelves scroll together", scrollParent(resumeCard), scrollParent(hotCard))
 
-            assertTrue(texts(decor).contains("接着上次的故事"))
+            fun heroes(view: View): List<HomeSpotlight> =
+                if (view is HomeSpotlight) listOf(view)
+                else if (view is ViewGroup) (0 until view.childCount).flatMap { heroes(view.getChildAt(it)) }
+                else emptyList()
+            val hero = heroes(decor).single()
+            assertEquals("Hero eyebrow names the focused shelf", "接着看", hero.eyebrow.text.toString())
+            assertEquals("续播作品", hero.title.text.toString())
             val independentResume = home.findViewWithTag<View>("home:spotlight:play")
             assertNotNull(independentResume)
             assertSame("Independent resume section must scroll with the shelves", scrollParent(hotCard), scrollParent(independentResume))

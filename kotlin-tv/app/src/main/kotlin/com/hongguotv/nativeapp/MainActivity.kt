@@ -290,6 +290,11 @@ class MainActivity : Activity() {
     private var homeFeedIdentity = ""
     private var homeScreen: HomeScreen? = null
     private var selectionPreview: SeriesPreview? = null
+    // Home hero (spec 5.3.1): blurs run once per cover on their own low-priority thread.
+    private val heroWorker =
+        Executors.newSingleThreadExecutor { Thread(it, "hongguotv-hero-blur").apply { priority = Thread.NORM_PRIORITY - 1 } }
+    private val heroBackdrops = BlurredBackdrops(16, heroWorker, java.util.concurrent.Executor { main.post(it) })
+    private var heroController: HeroFocusController? = null
     private var homeFromCache = false
     private var homeUpdateCount = 0
     private var launchStarted = android.os.SystemClock.elapsedRealtime()
@@ -912,6 +917,8 @@ class MainActivity : Activity() {
         homeScreen?.let {
             homePosition = it.capturePosition()
         }
+        heroController?.dispose()
+        heroController = null
         catalogScroll?.let { scrollPositions[catalogPageKey] = it.scrollY }
         catalogBody = null
         homeScreen = null
@@ -2113,12 +2120,36 @@ class MainActivity : Activity() {
         selectionPreview = preview
         val filter = nav[0]
         val shelves = homeShelves()
+        // A re-render (e.g. catalog arrived) replaces the hero; its pending blur must not land.
+        heroController?.dispose()
+        heroController = null
+        // The hero appears once the first shelf has content: "接着看" first, else the first row.
+        val firstShelf = shelves.firstOrNull { it.entries.isNotEmpty() }
+        val initial = firstShelf?.let { HeroTarget(it.entries.first().series, it.title, it.entries.first()) }
+        val hero = initial?.let { HomeSpotlight(this, ::loadCover) { target, resume -> openDetail(target.series, resume) } }
+        val heroRect = android.graphics.Rect()
+        val heroVisible = { hero != null && hero.isAttachedToWindow && hero.getGlobalVisibleRect(heroRect) }
+        val controller =
+            hero?.let {
+                HeroFocusController(
+                    main,
+                    heroVisible,
+                    { target, done -> loadHeroBackdrop(it, target, done) },
+                    { target, small -> it.show(target, small) },
+                )
+            }
+        heroController = controller
+        if (hero != null && initial != null) {
+            // First frame: copy (and an already-cached blur) from data in hand, no waiting.
+            hero.show(initial, heroBackdrops.get(initial.series.id))
+            controller?.focus(initial)
+        }
         val home =
             HomeScreen(
                 this,
                 filter,
                 ::loadCover,
-                { item, label ->
+                { item, label, shelfTitle, entry ->
                     preview.show(
                         item,
                         if (label.startsWith("第 ")) selectionStatus(item)
@@ -2127,18 +2158,49 @@ class MainActivity : Activity() {
                                 .filter { it.isNotBlank() }
                                 .joinToString(" · "),
                     )
+                    // Hero buttons never report here, so pressing Up keeps the last series.
+                    controller?.focus(HeroTarget(item, shelfTitle, entry))
                 },
                 { item, resume -> openDetail(item, resume) },
                 ::quickActions,
                 { catalogFocus = it },
             )
         home.setSideEntry(nav[0])
-        shelves.firstOrNull { it.key == "resume" }?.entries?.firstOrNull()?.let { entry ->
-            home.setLeadingSection(HomeSpotlight(this, entry.series, entry.label, true, ::loadCover) { resume ->
-                openDetail(entry.series, resume)
-            })
+        hero?.let { home.setLeadingSection(it, takesInitialFocus = firstShelf?.key == "resume") }
+        if (controller != null) {
+            var wasVisible = true
+            home.onScroll = {
+                // Only the hidden -> shown edge switches at once; ordinary moves keep the debounce.
+                val visible = heroVisible()
+                if (visible && !wasVisible) controller.onVisibilityChanged()
+                wasVisible = visible
+            }
         }
         homeScreen = home
+        // The hero backdrop spans the whole content area: the page column cancels the shell
+        // body's padding with negative margins and the shell body stops clipping to its padding
+        // while home is attached (rows keep their own inset). Both are undone when home leaves.
+        val frame = body.parent as? ViewGroup
+        val margins = body.layoutParams as? ViewGroup.MarginLayoutParams
+        if (frame != null && margins != null) {
+            margins.setMargins(-frame.paddingLeft, -frame.paddingTop, -frame.paddingRight, -frame.paddingBottom)
+            body.layoutParams = margins
+            frame.clipToPadding = false
+            home.addOnAttachStateChangeListener(
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {}
+
+                    override fun onViewDetachedFromWindow(v: View) {
+                        v.removeOnAttachStateChangeListener(this)
+                        frame.clipToPadding = true
+                        (body.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
+                            it.setMargins(0, 0, 0, 0)
+                            body.layoutParams = it
+                        }
+                    }
+                }
+            )
+        }
         body.addView(home, lp(-1, 0).apply { weight = 1f })
         val hot = catalog.filterNot { it.id in library.hidden() }
         home.render(
@@ -2173,6 +2235,39 @@ class MainActivity : Activity() {
                 )
             }
         }
+    }
+
+    /**
+     * Controller `load` for the home hero: swap the copy now, then fetch the blurred backdrop.
+     * The cover comes from the poster's already-decoded artwork when possible; the work runs on
+     * [heroWorker] and never touches views. An empty or failing cover yields gradients only.
+     */
+    private fun loadHeroBackdrop(
+        hero: HomeSpotlight,
+        target: HeroTarget,
+        done: (android.graphics.Bitmap?) -> Unit,
+    ): Cancellable {
+        hero.showText(target)
+        val cover = target.series.cover
+        if (cover.isBlank() || heroWorker.isShutdown) {
+            done(null)
+            return Cancellable {}
+        }
+        val loader = artwork
+        val width = dp(150)
+        val height = dp(214)
+        return heroBackdrops.request(
+            target.series.id,
+            source = {
+                val art = loader.cached(cover) ?: loader.decodeSmall(cover, width, height)
+                val soft =
+                    if (art != null && Build.VERSION.SDK_INT >= 26 && art.config == android.graphics.Bitmap.Config.HARDWARE)
+                        art.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                    else art
+                soft?.let(StaticBlur::render)
+            },
+            done = done,
+        )
     }
 
     private fun homeShelves(): List<HomeScreen.Shelf> {
@@ -5870,6 +5965,8 @@ class MainActivity : Activity() {
         io.shutdownNow()
         rankWorker.shutdownNow()
         prefetchWorker.shutdownNow()
+        heroController?.dispose()
+        heroWorker.shutdownNow()
         networkCleanup.shutdown()
         Thread(
                 {
