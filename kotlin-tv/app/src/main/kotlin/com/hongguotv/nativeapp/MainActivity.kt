@@ -1574,7 +1574,22 @@ class MainActivity : Activity() {
         selectionPreview = preview
         body.addView(preview)
         val scroll =
-            ScrollView(this).apply {
+            object : ScrollView(this) {
+                // ScrollView's own focus scroll stops with the card touching the viewport edge;
+                // the 1.08-scaled card (and its ring) grows past it. Ask for the growth + 2dp too.
+                private val grown = android.graphics.Rect()
+                override fun computeScrollDeltaToGetChildRectOnScreen(rect: android.graphics.Rect): Int {
+                    val margin = (rect.height() * (FocusKind.POSTER.scale - 1f) / 2f).toInt() + dp(2)
+                    grown.set(rect.left, rect.top - margin, rect.right, rect.bottom + margin)
+                    // A card taller than the viewport shows its top (the ring), in both directions,
+                    // matching posterRowScroll (the stock rule aligns the bottom when moving up).
+                    if (grown.height() >= height) {
+                        val range = ((getChildAt(0)?.height ?: 0) - height).coerceAtLeast(0)
+                        return grown.top.coerceIn(0, range) - scrollY
+                    }
+                    return super.computeScrollDeltaToGetChildRectOnScreen(grown)
+                }
+            }.apply {
                 isFillViewport = false
                 isVerticalScrollBarEnabled = false
                 clipToPadding = false
@@ -1584,7 +1599,8 @@ class MainActivity : Activity() {
         val list = column().apply {
             clipChildren = false
             clipToPadding = false
-            setPadding(dp(6), dp(10), dp(6), dp(10))
+            // 16dp covers the 1.08 overflow (~4% of a card up to ~380dp tall) of the first/last row.
+            setPadding(dp(6), dp(16), dp(6), dp(16))
         }
         scroll.addView(list)
         body.addView(scroll, lp(-1, 0).apply { weight = 1f })
@@ -1779,18 +1795,7 @@ class MainActivity : Activity() {
                         loadCover(image, item.cover)
                         preview.show(collectionPreviewSeries(item), selectionStatus(item))
                         if (!restoringScroll)
-                            scroll.post {
-                                scroll.smoothScrollTo(
-                                    0,
-                                    when {
-                                        line.top < scroll.scrollY -> line.top
-                                        line.bottom > scroll.scrollY + scroll.height ->
-                                            if (line.height >= scroll.height) line.top
-                                            else (line.bottom - scroll.height).coerceAtLeast(0)
-                                        else -> scroll.scrollY
-                                    },
-                                )
-                            }
+                            scroll.post { scroll.smoothScrollTo(0, posterRowScroll(scroll, line)) }
                     }
                 }
                 // The row measures its tallest card, then stretches siblings to keep badges
@@ -1932,18 +1937,28 @@ class MainActivity : Activity() {
             if (catalogScroll !== scroll) return@post
             savedScroll?.let { scroll.scrollTo(0, it) }
             (cards.firstOrNull { it.hasFocus() }?.parent as? View)?.let { line ->
-                val y =
-                    when {
-                        line.top < scroll.scrollY -> line.top
-                        line.bottom > scroll.scrollY + scroll.height ->
-                            if (line.height >= scroll.height) line.top
-                            else line.bottom - scroll.height
-                        else -> scroll.scrollY
-                    }
-                scroll.scrollTo(0, y.coerceAtLeast(0))
+                scroll.scrollTo(0, posterRowScroll(scroll, line))
             }
             restoringScroll = false
         }
+    }
+
+    /**
+     * Scroll target that shows a library poster row with its focused card's 1.08 growth (~4% of
+     * the card per side) plus 2dp: the ring's top edge is never cut, and a row that fits is fully
+     * visible including its caption. Clamped to the scroll range.
+     */
+    private fun posterRowScroll(scroll: ScrollView, line: View): Int {
+        val margin = (line.height * (FocusKind.POSTER.scale - 1f) / 2f).toInt() + dp(2)
+        val top = line.top - margin
+        val bottom = line.bottom + margin
+        val y = when {
+            top < scroll.scrollY -> top
+            bottom > scroll.scrollY + scroll.height ->
+                if (bottom - top >= scroll.height) top else bottom - scroll.height
+            else -> scroll.scrollY
+        }
+        return y.coerceIn(0, ((scroll.getChildAt(0)?.height ?: 0) - scroll.height).coerceAtLeast(0))
     }
 
     private fun renderContinuousDiscovery(

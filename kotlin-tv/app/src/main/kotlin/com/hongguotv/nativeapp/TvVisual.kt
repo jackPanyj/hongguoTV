@@ -130,7 +130,23 @@ internal fun segmentedControl(
         clipChildren = false
         clipToPadding = false
     }
-    val scroll = HorizontalScrollView(context).apply {
+    val scroll = object : HorizontalScrollView(context) {
+        // The stock focus scroll stops with the segment touching the scroller's edge (and its
+        // end clamp ignores padding), so the 1.06-scaled capsule was cut by the clip below. Keep
+        // the focused segment inside the 6dp side padding instead, within the scroll range.
+        override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int {
+            val child = getChildAt(0) ?: return 0
+            val range = maxOf(0, child.width - (width - paddingLeft - paddingRight))
+            val start = scrollX + paddingLeft
+            val end = scrollX + width - paddingRight
+            val delta = when {
+                rect.left < start || rect.width() > end - start -> rect.left - start
+                rect.right > end -> rect.right - end
+                else -> 0
+            }
+            return (scrollX + delta).coerceIn(0, range) - scrollX
+        }
+    }.apply {
         isHorizontalScrollBarEnabled = false
         isFocusable = false
         clipChildren = false

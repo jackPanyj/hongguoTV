@@ -322,6 +322,62 @@ class RestyleSmokeTest {
         } finally { controller.destroy() }
     }
 
+    @Test fun libraryScrollKeepsTheScaledCardOfAMiddleRowInView() = libraryScroll(fits = false)
+
+    /** Taller screen: a scaled row fits the viewport, so captions at the bottom edge are checked too. */
+    @Test @Config(qualifiers = "w960dp-h1000dp-land-mdpi")
+    fun libraryScrollKeepsTheWholeScaledRowInViewWhenItFits() = libraryScroll(fits = true)
+
+    private fun libraryScroll(fits: Boolean) {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
+        val main = controller.get()
+        try {
+            val favorites = (1..20).map { Series("f$it", "收藏$it", badge = "全 $it 集") }
+            val library = get(main, "library") as Library
+            Library::class.java.getDeclaredField("index").apply { isAccessible = true }.set(library,
+                LibraryIndex(BackupData(favorites, emptyList(), emptySet(), emptyList(), BackupSettings())))
+            val account = get(main, "cloudAccount") as AccountController
+            account.onHistoryChanged = null
+            set(account, "busy", true)
+            MainActivity::class.java.getDeclaredMethod("switchTab", Int::class.javaPrimitiveType)
+                .apply { isAccessible = true }.invoke(main, 3)
+            val decor = main.window.decorView
+            val (w, h) = main.resources.displayMetrics.let { it.widthPixels to it.heightPixels }
+            fun pump() {
+                repeat(2) { layout(decor, w, h) }
+                shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+                layout(decor, w, h)
+            }
+            pump()
+            @Suppress("UNCHECKED_CAST")
+            val cards = (get(main, "catalogCards") as Map<String, View>).values.toList()
+            assertTrue("needs at least four rows", cards.size >= 16)
+            val scroll = get(main, "catalogScroll") as android.widget.ScrollView
+            // Down from row 0 to row 2 (bottom edge), then up from row 3 to row 1 (top edge).
+            for (index in listOf(0, 5, 10, 15, 10, 5)) {
+                val card = cards[index]
+                card.requestFocus()
+                pump()
+                assertEquals(1.08f, card.scaleX, .001f)
+                // Card bounds in the scroller's content coordinates, then grown by the 1.08 scale.
+                val bounds = Rect(0, 0, card.width, card.height)
+                scroll.offsetDescendantRectToMyCoords(card, bounds)
+                val grow = card.height * (card.scaleY - 1f) / 2f
+                val scaledTop = bounds.top - grow
+                val scaledBottom = bounds.bottom + grow
+                val view = "${scroll.scrollY}..${scroll.scrollY + scroll.height}"
+                // The ring's top edge is never cut, moving down or up.
+                assertTrue("card $index ring top $scaledTop above viewport $view", scaledTop >= scroll.scrollY - 1)
+                // A scaled card that fits the viewport is fully visible, caption included.
+                if (scaledBottom - scaledTop <= scroll.height)
+                    assertTrue("card $index bottom $scaledBottom below viewport $view",
+                        scaledBottom <= scroll.scrollY + scroll.height + 1)
+            }
+            assertTrue("the test must actually scroll", scroll.scrollY > 0)
+            assertEquals("row vs viewport", fits, cards[0].height * 1.08f + 4 < scroll.height)
+        } finally { controller.destroy() }
+    }
+
     private fun get(target: Any, name: String): Any? =
         target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
 
@@ -380,10 +436,16 @@ class RestyleSmokeTest {
             assertSame(segments[i], cursor)
             assertTrue(cursor.hasFocus())
             layout(root, 960, 540)
+            settle()
+            // The focus animation has run: check the scaled capsule, not the resting bounds.
+            assertEquals("segment $i scaled", 1.06f, cursor.scaleX, .001f)
             val rect = visible(cursor)
             assertNotNull("segment $i must be on screen when focused", rect)
-            // Fully visible, including the 1.06 focus scale.
-            assertTrue("segment $i fully visible: $rect", rect!!.width() >= (cursor.width * cursor.scaleX).toInt() - 1)
+            // Strictly inside the scroller's clip: a scaled capsule touching the clip edge is cut.
+            val clip = visible(cursor.parent.parent.parent as View)!!
+            assertTrue("segment $i scaled capsule $rect must sit inside the clip $clip",
+                rect!!.left > clip.left && rect.right < clip.right)
+            assertTrue("segment $i scaled width", rect.width() >= (cursor.width * cursor.scaleX).toInt())
             segments.indices.forEach(::assertClear)
             val next = root.findViewById<View>(cursor.nextFocusRightId)
             if (i < segments.lastIndex) { next.requestFocus(); cursor = next } else assertSame(jump, next)
