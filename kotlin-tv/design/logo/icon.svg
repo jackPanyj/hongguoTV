@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- 红果TV mark. Everything stays inside the inscribed circle so circular launcher masks never
+       clip it (see BrandResourcesTest). -->
+  <defs>
+    <linearGradient id="bg" x1="0.15" y1="0.05" x2="0.85" y2="0.95">
+      <stop offset="0" stop-color="#FF7C58"/>
+      <stop offset="1" stop-color="#DC1E3C"/>
+    </linearGradient>
+    <radialGradient id="fruit" cx="0.35" cy="0.3" r="0.75">
+      <stop offset="0" stop-color="#FF7B5C"/>
+      <stop offset="1" stop-color="#D81A3A"/>
+    </radialGradient>
+    <linearGradient id="leaf" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#2DB46A"/>
+      <stop offset="1" stop-color="#80E694"/>
+    </linearGradient>
+    <radialGradient id="shine" cx="0.3" cy="0.15" r="0.8">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="256" cy="256" r="238" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="238" fill="url(#shine)"/>
+  <!-- stem as the TV antenna, with a leaf -->
+  <path d="M256 190 C254 164 261 144 277 128" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linecap="round"/>
+  <path d="M279 131 C298 96 344 88 380 101 C369 140 327 159 279 131 Z" fill="url(#leaf)"/>
+  <path d="M288 127 C314 118 340 111 366 104" fill="none" stroke="#1E8F50" stroke-width="4.5" stroke-linecap="round" opacity="0.5"/>
+  <!-- TV body with feet -->
+  <rect x="112" y="200" width="288" height="210" rx="60" fill="#7A0F22" opacity="0.2" transform="translate(0 10)"/>
+  <rect x="182" y="396" width="32" height="30" rx="11" fill="#FFFFFF"/>
+  <rect x="298" y="396" width="32" height="30" rx="11" fill="#FFFFFF"/>
+  <rect x="112" y="190" width="288" height="210" rx="60" fill="#FFFFFF"/>
+  <!-- red fruit on the screen with a play mark -->
+  <circle cx="256" cy="295" r="70" fill="url(#fruit)"/>
+  <ellipse cx="231" cy="262" rx="19" ry="11" fill="#FFFFFF" opacity="0.35" transform="rotate(-30 231 262)"/>
+  <path d="M241 262 Q241 248 253 255 L293 283 Q304 291 293 299 L253 327 Q241 334 241 320 Z" fill="#FFFFFF"/>
+</svg>
