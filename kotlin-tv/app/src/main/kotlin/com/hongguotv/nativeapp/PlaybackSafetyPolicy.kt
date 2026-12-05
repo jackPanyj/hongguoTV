@@ -7,6 +7,8 @@ import android.os.Build
 import com.hongguotv.core.Rendition
 import com.hongguotv.core.VideoTracks
 
+private const val MAX_LONG_SIDE = 1366
+
 /** Keep 1 GB, 32-bit devices away from the high-resolution allocation path before codec creation. */
 internal class PlaybackSafetyPolicy(
     private val is32Bit: Boolean = false,
@@ -19,9 +21,10 @@ internal class PlaybackSafetyPolicy(
     fun maxQuality(requested: Int, softwareOnly: Boolean = false): Int =
         if (automaticQuality() && (constrained || is32Bit && softwareOnly)) minOf(requested, 720) else requested
 
+    // 720p 档的长边并不固定（实测有 1254、1282），按 720p 级别放行到 1366，内存开销只差几个百分点。
     private fun acceptsSize(width: Int?, height: Int?): Boolean =
         width != null && height != null && width > 0 && height > 0 &&
-            minOf(width, height) <= 720 && maxOf(width, height) <= 1280
+            minOf(width, height) <= 720 && maxOf(width, height) <= MAX_LONG_SIDE
 
     fun accepts(rendition: Rendition): Boolean = !automaticQuality() || !constrained ||
         (rendition.quality <= 720 &&
