@@ -163,7 +163,7 @@ class CloudResumePlaybackTest {
             assertEquals("detail", get(activity, "screen"))
             assertNull(library.progress(series.id))
             val root = activity.findViewById<View>(android.R.id.content)
-            texts(root).single { it.text == "继续第 3 集" }.performClick()
+            texts(root).single { it.text.toString() == "▶  继续第 3 集" }.performClick()
             assertPlayback(activity, 2, 45000)
             assertNull(library.progress(series.id))
         }
@@ -174,7 +174,7 @@ class CloudResumePlaybackTest {
             library.save(WatchProgress(series, "102", 1, 12000, 90000, false, 3000))
             open(activity, false)
             texts(activity.findViewById(android.R.id.content))
-                .single { it.text == "继续第 2 集" }
+                .single { it.text.toString() == "▶  继续第 2 集" }
                 .performClick()
             assertPlayback(activity, 1, 12000)
         }
@@ -200,7 +200,7 @@ class CloudResumePlaybackTest {
     fun switchingAccountsBeforeClickDiscardsOldCloudResume() = fixture { activity, _, account ->
         open(activity, false)
         val button =
-            texts(activity.findViewById(android.R.id.content)).single { it.text == "继续第 3 集" }
+            texts(activity.findViewById(android.R.id.content)).single { it.text.toString() == "▶  继续第 3 集" }
         set(account, "generation", account.historyScope + 1)
         set(account, "history", emptyList<CloudProgress>())
         button.performClick()

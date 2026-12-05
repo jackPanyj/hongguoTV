@@ -172,44 +172,67 @@ class TvUsabilityTest {
                 .invoke(activity, false)
             val root = activity.findViewById<View>(android.R.id.content)
             val rows = texts(root)
-            val play = rows.first { it.text == "继续第 25 集" }
-            val comments = rows.first { it.text == "评论 · 第 25 集" }
+            val play = rows.first { it.text.toString() == "▶  继续第 25 集" }
+            val comments = rows.first { it.text.toString() == "评论" }
+            assertEquals("评论 · 第 25 集", comments.contentDescription.toString())
             assertFalse(rows.any { it.text.toString().startsWith("选集 · 共") })
+            assertFalse(rows.any { it.text.toString() == "剧集详情" })
+            val back = rows.single { it.text.toString() == "‹ 返回" }
+            assertEquals(back.id, play.nextFocusUpId)
+            assertEquals(play.id, back.nextFocusDownId)
             assertSame(play.parent, comments.parent)
             assertEquals(comments.id, play.nextFocusRightId)
             assertEquals(play.id, comments.nextFocusLeftId)
-            assertNotSame(play.parent, rows.first { it.text == "加入本机收藏" }.parent)
             assertEquals(2, rows.first { it.text.toString().startsWith("很长的简介") }.maxLines)
             assertEquals(1, get(activity, "group"))
-            val selected = texts(root).first { it.text == "25\n当前" }
+            val selected = texts(root).first { it.text.toString() == "25\n当前" }
             assertTrue(selected.isSelected)
             assertTrue(rows.any { it.text == "跳转集数" })
             assertEquals("detail", get(activity, "screen"))
-            val favorite = rows.single { it.text.toString().contains("收藏") }
-            val synopsis = rows.single { it.text == "完整简介" }
-            assertEquals(synopsis.id, favorite.nextFocusRightId)
-            assertEquals(favorite.id, synopsis.nextFocusLeftId)
+            // 收藏 is a round ＋/✓ glyph beside 评论; 完整简介 and 制作方 moved into "⋯".
+            val favorite = rows.single { it.contentDescription?.toString()?.contains("收藏") == true }
+            val more = rows.single { it.text.toString() == "⋯" }
+            assertSame(play.parent, favorite.parent)
+            assertEquals("＋", favorite.text.toString())
+            assertEquals("加入本机收藏", favorite.contentDescription.toString())
+            assertEquals(favorite.id, comments.nextFocusRightId)
+            assertEquals(more.id, favorite.nextFocusRightId)
+            assertEquals(favorite.id, more.nextFocusLeftId)
+            assertFalse(rows.any { it.text.toString() == "完整简介" || it.text.toString().startsWith("制作方") })
             favorite.performClick()
             assertTrue(library.favorite(series.id))
-            assertEquals("取消本机收藏", favorite.text.toString())
+            assertEquals("✓", favorite.text.toString())
+            assertEquals("取消本机收藏", favorite.contentDescription.toString())
             favorite.performClick()
             assertFalse(library.favorite(series.id))
+            assertEquals("＋", favorite.text.toString())
 
             // Switch the existing button in place; account actions must not write local favorites.
             set(account, "credentials", AccountCredentials("test-only"))
             set(account, "favorites", FavoriteState(listOf(CloudFavorite(series, 1000)), loaded = true))
             account.onHistoryChanged?.invoke()
-            assertEquals("取消账户收藏", favorite.text.toString())
-            assertEquals(1, texts(root).count { it.text.toString().contains("收藏") })
+            assertEquals("取消账户收藏", favorite.contentDescription.toString())
+            assertEquals("✓", favorite.text.toString())
+            assertEquals(1, texts(root).count { it.contentDescription?.toString()?.contains("收藏") == true })
             set(account, "favorites", FavoriteState(loading = true))
             account.onHistoryChanged?.invoke()
             favorite.performClick()
             assertFalse(library.favorite(series.id))
             set(account, "credentials", null)
             account.onHistoryChanged?.invoke()
-            assertEquals("加入本机收藏", favorite.text.toString())
+            assertEquals("加入本机收藏", favorite.contentDescription.toString())
+            assertEquals("＋", favorite.text.toString())
             favorite.performClick()
             assertTrue(library.favorite(series.id))
+
+            more.performClick()
+            val menu = ShadowDialog.getLatestDialog()
+            val menuTexts = texts(menu.window!!.decorView).map { it.text.toString() }
+            assertTrue(menuTexts.toString(), "完整简介" in menuTexts)
+            assertTrue(menuTexts.toString(), menuTexts.any { it.startsWith("制作方") })
+            (texts(menu.window!!.decorView).first { it.text.toString() == "完整简介" }.parent as View).performClick()
+            ShadowLooper.idleMainLooper()
+            assertEquals(20, rows.first { it.text.toString().startsWith("很长的简介") }.maxLines)
 
             val ranges = texts(root).filter { it.tag?.toString()?.startsWith("episode-group-") == true }
             assertEquals(listOf("1–20", "21–40", "41–60", "61–65"), ranges.map { it.text.toString() })

@@ -7,6 +7,10 @@ import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.Drawable
 import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
 
@@ -53,6 +57,93 @@ internal object TvVisual {
 
     fun backdrop(context: Context): Drawable = android.graphics.drawable.ColorDrawable(TvStyle.background)
 
+}
+
+/** Detail page favorite button: a single glyph, the full action stays in contentDescription. */
+internal fun favoriteGlyph(favorited: Boolean) = if (favorited) "✓" else "＋"
+
+/** iOS segmented control colors: the bar, and the current segment while it is not focused. */
+internal fun segmentBarColor() =
+    if (TvStyle.current.id == "light") Color.argb(15, 0, 0, 0) else Color.argb(20, 255, 255, 255)
+internal fun segmentOnColor() =
+    if (TvStyle.current.id == "light") Color.WHITE else Color.argb(56, 255, 255, 255)
+
+/**
+ * iOS-style segmented control (spec 5.4): a rounded bar (white 8%) holding text segments; the
+ * [selected] one sits on white 22%, the focused one turns into the white focus capsule. Segments
+ * are tagged `segment-<i>` and scroll horizontally when they do not fit; [trailing] (e.g. the
+ * "跳转集数" capsule) sits at the far right. All drawables come from the ConstantState caches.
+ */
+internal fun segmentedControl(
+    context: Context,
+    labels: List<String>,
+    selected: Int,
+    onPick: (Int) -> Unit,
+    trailing: View?,
+): LinearLayout {
+    val density = context.resources.displayMetrics.density
+    fun dp(n: Float) = (n * density).toInt()
+    val bar = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        clipChildren = false
+        clipToPadding = false
+    }
+    val strip = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
+        background = TvStyle.shape(context, segmentBarColor(), radius = 12)
+        clipChildren = false
+        clipToPadding = false
+    }
+    val scroll = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = false
+        isFocusable = false
+        clipChildren = false
+        clipToPadding = false
+        // Room for the focused segment's 1.06 scale at both ends.
+        setPadding(dp(6f), dp(4f), dp(6f), dp(4f))
+        addView(strip)
+    }
+    val segments = labels.mapIndexed { index, label ->
+        TextView(context).apply {
+            id = View.generateViewId()
+            tag = "segment-$index"
+            text = label
+            textSize = 12.5f
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isClickable = true
+            isSelected = index == selected
+            minWidth = dp(72f)
+            setPadding(dp(14f), 0, dp(14f), 0)
+            fun paint(focused: Boolean) {
+                background = when {
+                    focused -> TvStyle.card(context, true, kind = FocusKind.BUTTON)
+                    isSelected -> TvStyle.pill(context, segmentOnColor())
+                    else -> TvStyle.pill(context, Color.TRANSPARENT)
+                }
+                setTextColor(if (focused) TvStyle.onFocus else if (isSelected) TvStyle.text else TvStyle.muted)
+                setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
+            }
+            paint(false)
+            TvFocus.apply(this, FocusKind.BUTTON) { focused -> paint(focused) }
+            setOnClickListener { onPick(index) }
+        }.also { strip.addView(it, LinearLayout.LayoutParams(-2, dp(30f))) }
+    }
+    segments.forEachIndexed { i, cell ->
+        cell.nextFocusLeftId = segments.getOrNull(i - 1)?.id ?: cell.id
+        cell.nextFocusRightId = segments.getOrNull(i + 1)?.id ?: trailing?.takeIf { it.id != View.NO_ID }?.id ?: cell.id
+    }
+    bar.addView(scroll, LinearLayout.LayoutParams(0, -2, 1f))
+    if (trailing != null) bar.addView(trailing, LinearLayout.LayoutParams(-2, dp(34f)).apply { leftMargin = dp(12f) })
+    segments.getOrNull(selected)?.let { active ->
+        scroll.post { scroll.scrollTo((active.left - scroll.width / 2 + active.width / 2).coerceAtLeast(0), 0) }
+    }
+    return bar
 }
 
 /** Keeps the complete label as accessible text; draws label and current value separately. */

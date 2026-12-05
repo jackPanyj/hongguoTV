@@ -727,9 +727,7 @@ class MainActivity : Activity() {
             }
             homeFeed?.refreshAccountLabel()
             relatedSection?.refreshLabels()
-            detail?.series?.let {
-                accountFavoriteButton?.text = detailFavoriteLabel(it.id)
-            }
+            detail?.series?.let { paintDetailFavorite(it.id) }
             if (
                 screen == "detail" &&
                     relatedSection != null &&
@@ -2424,6 +2422,72 @@ class MainActivity : Activity() {
         )
     }
 
+    /** Favorite state behind the detail page's ＋/✓ glyph; a pending cloud change shows its target. */
+    private fun detailFavorited(id: String): Boolean =
+        if (cloudAccount.signedIn) {
+            if (cloudAccount.favoriteNeedsRefresh(id)) cloudAccount.favoriteTarget(id)
+            else cloudAccount.accountFavorite(id)
+        } else library.favorite(id)
+
+    /** Glyph shows the state; the full action label stays readable as contentDescription. */
+    private fun paintDetailFavorite(id: String) {
+        val button = accountFavoriteButton ?: return
+        button.text = favoriteGlyph(detailFavorited(id))
+        button.contentDescription = detailFavoriteLabel(id)
+    }
+
+    private fun detailChipColor() =
+        if (TvStyle.current.id == "light") Color.argb(15, 0, 0, 0) else Color.argb(26, 255, 255, 255)
+
+    /**
+     * Detail page capsule (or circle when [round]): 36dp, raised fill, white focus capsule with
+     * [TvStyle.onFocus] text and 1.06 scale via [TvFocus]. Backgrounds come from the card cache.
+     */
+    private fun detailCapsule(label: String, size: Float = 14f, round: Boolean = false, onClick: () -> Unit): TextView =
+        text(label, size).apply {
+            id = View.generateViewId()
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isClickable = true
+            setTypeface(null, Typeface.BOLD)
+            if (!round) setPadding(dp(18), 0, dp(18), 0)
+            background = TvStyle.card(this@MainActivity, false, true, FocusKind.BUTTON)
+            TvFocus.apply(this, FocusKind.BUTTON) { focused ->
+                // Unfocused buttons sit on the raised (white 12%) capsule like the mockup's .cap.
+                if (!focused) background = TvStyle.card(this@MainActivity, false, true, FocusKind.BUTTON)
+                setTextColor(if (focused) TvStyle.onFocus else TvStyle.text)
+            }
+            setOnClickListener { onClick() }
+        }
+
+    /** Same cache-only blurred cover as the home hero, behind the whole detail page. */
+    private fun showDetailBackdrop(series: Series) {
+        root.background = blurredBackdropDrawable(this, heroBackdrops.get(series.id))
+        if (heroBackdrops.get(series.id) != null || series.cover.isBlank() || heroWorker.isShutdown) return
+        val ticket = generation
+        val loader = artwork
+        val cover = series.cover
+        val width = dp(138)
+        val height = dp(196)
+        heroBackdrops.request(
+            series.id,
+            source = {
+                // Memory/disk only, never the network: a miss keeps the gradients.
+                val art = loader.cached(cover) ?: loader.decodeCached(cover, width, height)
+                val soft =
+                    if (art != null && Build.VERSION.SDK_INT >= 26 && art.config == android.graphics.Bitmap.Config.HARDWARE)
+                        art.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                    else art
+                soft?.let(StaticBlur::render)
+            },
+            done = { small ->
+                if (small != null && generation == ticket && screen == "detail" && detail?.series?.id == series.id)
+                    root.background = blurredBackdropDrawable(this, small)
+            },
+        )
+    }
+
     private fun detailFavoriteLabel(id: String): String =
         if (cloudAccount.signedIn) cloudAccount.favoriteActionLabel(id)
         else if (library.favorite(id)) "取消本机收藏" else "加入本机收藏"
@@ -2881,70 +2945,83 @@ class MainActivity : Activity() {
         releaseCatalogViews()
         screen = "detail"
         val data = detail ?: return showCatalog()
-        val body = base("剧集详情")
-        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
-        val content = column()
+        val body = base()
+        showDetailBackdrop(data.series)
+        // "‹ 返回" capsule replaces the "剧集详情" heading; same action, still the top focus stop.
+        val heading = row().apply { setPadding(dp(6), dp(4), 0, dp(4)) }
+        val back = detailCapsule("‹ 返回", 13f) { goBack() }
+        heading.addView(back, lp(-2, dp(34)))
+        body.addView(heading)
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            clipChildren = false
+        }
+        val content = column().apply {
+            clipChildren = false
+            clipToPadding = false
+            // Room for the 1.06 / 1.10 / 1.08 focus scale of edge items.
+            setPadding(dp(8), 0, dp(8), dp(12))
+        }
         scroll.addView(content)
         body.addView(scroll, lp(-1, 0).apply { weight = 1f })
         val hero = row()
         hero.gravity = Gravity.TOP
+        hero.clipChildren = false
         hero.setPadding(0, dp(12), 0, dp(12))
         val image = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = TvStyle.shape(this@MainActivity, TvStyle.surface, radius = 7)
+            background = TvStyle.shape(this@MainActivity, TvStyle.surface, radius = 14)
             clipToOutline = true
         }
-        hero.addView(
-            image,
-            lp(dp(123), (dp(123) / TvStyle.POSTER_ASPECT).roundToInt()).apply {
-                rightMargin = dp(24)
-            },
-        )
+        hero.addView(image, lp(dp(138), dp(196)).apply { rightMargin = dp(28) })
         loadCover(image, data.series.cover)
-        val info = column()
+        val info = column().apply { clipChildren = false; clipToPadding = false }
         hero.addView(info, lp(0, -2).apply { weight = 1f })
         info.addView(
-            text(data.series.title, 26f).apply {
+            text(data.series.title, 30f).apply {
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
             }
         )
-        info.addView(
-            text("${data.episodes.size} 集  ·  ${data.series.tags}", 13f, TvStyle.muted).apply {
-                maxLines = 1
-                setPadding(0, dp(8), 0, dp(8))
+        val chips = row().apply { setPadding(0, dp(10), 0, 0) }
+        (listOf("${data.episodes.size} 集") + data.series.tags.split('·').map(String::trim))
+            .filter { it.isNotBlank() }
+            .distinct()
+            .forEach { tag ->
+                chips.addView(
+                    text(tag, 12f, TvStyle.muted).apply {
+                        setPadding(dp(10), dp(3), dp(10), dp(3))
+                        background = TvStyle.pill(this@MainActivity, detailChipColor())
+                        maxLines = 1
+                    },
+                    lp(-2, -2).apply { rightMargin = dp(8) },
+                )
             }
-        )
+        info.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFocusable = false
+            addView(chips)
+        })
         val description = data.series.description.ifBlank { "选择剧集开始观看" }
         val synopsis =
-            text(description, 14f, muted).apply {
-                setLineSpacing(dp(3).toFloat(), 1f)
+            text(description, 13.5f, muted).apply {
+                setLineSpacing(dp(4).toFloat(), 1f)
+                setPadding(0, dp(12), 0, 0)
                 maxLines = if (synopsisExpanded) 20 else 2
                 ellipsize = TextUtils.TruncateAt.END
             }
         info.addView(synopsis)
+        // 制作方 now lives in the "⋯" menu; its label and enabled state follow the same loading.
         var production: Producer? = null
         var retryProducer: () -> Unit = {}
-        lateinit var producerButton: TextView
-        producerButton = addButton(info, "制作方 · 正在读取…") {
-            val producer = production
-            if (producer == null) retryProducer()
-            else {
-                producerDialog?.close()
-                producerDialog = ProducerWorksDialog(this, repository, producer, data.series, producerButton, ::loadCover) { target ->
-                    if (target.id != data.series.id) {
-                        if (detailTrail.size >= 10) detailTrail.removeFirst()
-                        detailTrail.addLast(DetailVisit(data, episodeIndex, group, detailCloudProgress, detailCloudScope))
-                        openDetail(target, fromRelated = true)
-                    }
-                }
-            }
+        var producerLabel = "制作方 · 正在读取…"
+        var producerEnabled = false
+        val actions = row().apply {
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(4), dp(16), dp(4), dp(4))
         }
-        producerButton.textSize = 13f
-        producerButton.isEnabled = false
-        val actions = row()
-        actions.setPadding(0, dp(12), 0, 0)
         info.addView(actions)
         val progress = detailProgress(data)
         val resumeIndex =
@@ -2958,9 +3035,8 @@ class MainActivity : Activity() {
                 progress?.completed == true,
             )
         val play =
-            addButton(
-                actions,
-                if (watched) "重新观看"
+            detailCapsule(
+                "▶  " + if (watched) "重新观看"
                 else if (progress != null) "继续第 ${continueTarget.index+1} 集" else "开始观看",
             ) {
                 // 点击时重新读取进度，避免账号切换后仍使用界面创建时捕获的旧账号记录。
@@ -2975,39 +3051,60 @@ class MainActivity : Activity() {
                 playEpisode(if (watched) 0 else target.index, if (watched) 0 else target.position)
             }
         lateinit var detailComments: TextView
-        detailComments =
-            addButton(actions, "评论 · 第 ${episodeIndex+1} 集") { social.showComments(detailComments) }
-        val secondary = row().apply { setPadding(0, dp(8), 0, 0) }
-        info.addView(secondary)
-        accountFavoriteButton =
-            addButton(secondary, detailFavoriteLabel(data.series.id)) {
-                if (cloudAccount.signedIn) {
-                    accountFavoriteAction(data.series, accountFavoriteButton)
-                } else {
-                    favoriteMonitor.stop()
-                    val saved = library.toggle(data.series)
-                    if (saved)
-                        library.observeFavorite(
-                            data.series.id,
-                            data.episodes.size,
-                            System.currentTimeMillis(),
-                            acknowledge = true,
-                        )
-                    accountFavoriteButton?.text = detailFavoriteLabel(data.series.id)
-                }
+        detailComments = detailCapsule("评论") { social.showComments(detailComments) }
+        detailComments.contentDescription = "评论 · 第 ${episodeIndex+1} 集"
+        val favorite = detailCapsule(favoriteGlyph(false), 15f, round = true) {
+            if (cloudAccount.signedIn) {
+                accountFavoriteAction(data.series, accountFavoriteButton)
+            } else {
+                favoriteMonitor.stop()
+                val saved = library.toggle(data.series)
+                if (saved)
+                    library.observeFavorite(
+                        data.series.id,
+                        data.episodes.size,
+                        System.currentTimeMillis(),
+                        acknowledge = true,
+                    )
+                paintDetailFavorite(data.series.id)
             }
-        lateinit var synopsisButton: TextView
-        synopsisButton =
-            addButton(secondary, if (synopsisExpanded) "收起简介" else "完整简介") {
+        }
+        accountFavoriteButton = favorite
+        paintDetailFavorite(data.series.id)
+        lateinit var more: TextView
+        more = detailCapsule("⋯", 15f, round = true) {
+            val choices = mutableListOf<Pair<String, () -> Unit>>()
+            choices += (if (synopsisExpanded) "收起简介" else "完整简介") to {
                 val previousScroll = scroll.scrollY
                 synopsisExpanded = !synopsisExpanded
                 synopsis.maxLines = if (synopsisExpanded) 20 else 2
-                synopsisButton.text = if (synopsisExpanded) "收起简介" else "完整简介"
                 scroll.post { scroll.scrollTo(0, previousScroll) }
             }
+            choices += producerLabel to choice@{
+                if (!producerEnabled) return@choice
+                val producer = production
+                if (producer == null) retryProducer()
+                else {
+                    producerDialog?.close()
+                    producerDialog = ProducerWorksDialog(this, repository, producer, data.series, more, ::loadCover) { target ->
+                        if (target.id != data.series.id) {
+                            if (detailTrail.size >= 10) detailTrail.removeFirst()
+                            detailTrail.addLast(DetailVisit(data, episodeIndex, group, detailCloudProgress, detailCloudScope))
+                            openDetail(target, fromRelated = true)
+                        }
+                    }
+                }
+            }
+            tvTools.choose(data.series.title, choices.map { it.first }, more, { choices[it].second() }, compact = true)
+        }
+        more.contentDescription = "更多操作"
+        listOf(play, detailComments, favorite, more).forEach { button ->
+            val round = button === favorite || button === more
+            actions.addView(button, lp(if (round) dp(36) else -2, dp(36)).apply { rightMargin = dp(12) })
+        }
         content.addView(hero)
         content.addView(text("选集分组 · 共 ${data.episodes.size} 集", 12f, muted).apply {
-            setPadding(0, dp(12), 0, dp(6))
+            setPadding(dp(6), dp(12), 0, dp(6))
         })
         group = group.coerceIn(0, data.episodes.lastIndex / 20)
         val selector = EpisodeSelectorView(
@@ -3026,34 +3123,25 @@ class MainActivity : Activity() {
         val groupButtons = selector.groupButtons
         val jump = selector.jump
         val episodes = selector.episodes
-        val primary = listOf(play, detailComments)
-        play.setTextColor(accent)
-        val secondaryActions = listOf(accountFavoriteButton!!, synopsisButton)
-        secondaryActions.forEach {
-            it.textSize = 13f
-            it.setTextColor(muted)
-        }
-        producerButton.nextFocusDownId = play.id
-        primary.forEachIndexed { i, v ->
-            v.nextFocusUpId = producerButton.id
-            v.nextFocusLeftId = primary.getOrNull(i - 1)?.id ?: v.id
-            v.nextFocusRightId = primary.getOrNull(i + 1)?.id ?: v.id
-            v.nextFocusDownId = secondaryActions[minOf(i, secondaryActions.lastIndex)].id
-        }
-        secondaryActions.forEachIndexed { i, v ->
-            v.nextFocusUpId = primary[minOf(i, primary.lastIndex)].id
-            v.nextFocusLeftId = secondaryActions.getOrNull(i - 1)?.id ?: v.id
-            v.nextFocusRightId = secondaryActions.getOrNull(i + 1)?.id ?: v.id
+        val buttons = listOf(play, detailComments, favorite, more)
+        back.nextFocusDownId = play.id
+        back.nextFocusLeftId = back.id
+        back.nextFocusRightId = back.id
+        back.nextFocusUpId = back.id
+        buttons.forEachIndexed { i, v ->
+            v.nextFocusUpId = back.id
+            v.nextFocusLeftId = buttons.getOrNull(i - 1)?.id ?: v.id
+            v.nextFocusRightId = buttons.getOrNull(i + 1)?.id ?: v.id
             v.nextFocusDownId = groupButtons[group].id
         }
         groupButtons.forEachIndexed { index, item ->
             item.nextFocusLeftId = groupButtons.getOrNull(index - 1)?.id ?: item.id
             item.nextFocusRightId = groupButtons.getOrNull(index + 1)?.id ?: jump.id
-            item.nextFocusUpId = secondaryActions.first().id
+            item.nextFocusUpId = play.id
             item.nextFocusDownId = episodes.firstOrNull()?.id ?: item.id
         }
         jump.nextFocusLeftId = groupButtons.last().id
-        jump.nextFocusUpId = secondaryActions.last().id
+        jump.nextFocusUpId = more.id
         jump.nextFocusDownId = episodes.firstOrNull()?.id ?: jump.id
         episodes.take(10).forEach { it.nextFocusUpId = groupButtons[group].id }
         lateinit var section: RelatedWorksView
@@ -3069,14 +3157,14 @@ class MainActivity : Activity() {
                     related.fold({ section.show(RelatedWorks.ordered(data.series, it)) }, { section.failed() })
                     credit.fold({ producer ->
                         production = producer
-                        producerButton.text = producer?.let { "制作方：${it.name} · 查看作品 ›" } ?: "制作方：暂无资料"
-                        producerButton.isEnabled = producer != null
+                        producerLabel = producer?.let { "制作方：${it.name} · 查看作品 ›" } ?: "制作方：暂无资料"
+                        producerEnabled = producer != null
                     }, {
-                        producerButton.text = "制作方资料读取失败 · 重试"
-                        producerButton.isEnabled = true
+                        producerLabel = "制作方资料读取失败 · 重试"
+                        producerEnabled = true
                     })
                 },
-                { section.failed(); producerButton.text = "制作方资料读取失败 · 重试"; producerButton.isEnabled = true },
+                { section.failed(); producerLabel = "制作方资料读取失败 · 重试"; producerEnabled = true },
             )
         }
         section =

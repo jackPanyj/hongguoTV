@@ -52,13 +52,13 @@ class InteractionFlowTest {
             panel.show(decor, anchor)
             assertEquals(2, decor.childCount)
             assertSame(menu, decor.getChildAt(0))
-            val current = texts(decor).single { it.text == "25\n当前" }
+            val current = texts(decor).single { it.text.toString() == "25\n当前" }
             assertTrue(current.hasFocus())
             val cells = texts(decor).filter { it.tag?.toString()?.startsWith("episode-") == true && !it.tag.toString().startsWith("episode-group-") }
             assertEquals(20, cells.size)
             assertEquals(10, (cells.first().parent as ViewGroup).childCount)
             assertEquals(listOf("1–20", "21–40", "41–60", "61–65"), texts(decor).filter { it.tag?.toString()?.startsWith("episode-group-") == true }.map { it.text.toString() })
-            assertTrue(texts(decor).any { it.text == "23\n上次" })
+            assertTrue(texts(decor).any { it.text.toString() == "23\n上次" })
             assertFalse(texts(decor).any { it.text == "跳转集数" })
             val lastGroup = decor.findViewWithTag<View>("episode-group-3")
             assertEquals(lastGroup.id, lastGroup.nextFocusRightId)

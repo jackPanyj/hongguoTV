@@ -2,8 +2,11 @@
 package com.hongguotv.nativeapp
 
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Typeface
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -29,94 +32,106 @@ internal class EpisodeSelectorView(
     val jump: TextView
     private var focusedEpisode = if (current / 20 == group) current else group * 20
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
-    private fun button(value: String, selected: Boolean = false, action: () -> Unit) = TextView(context).apply {
-        id = View.generateViewId()
-        text = value
-        textSize = 16f
-        gravity = Gravity.CENTER
-        isFocusable = true
-        isFocusableInTouchMode = !touchMode
-        isClickable = true
-        isSelected = selected
-        setTextColor(TvStyle.text)
-        setPadding(dp(14), dp(3), dp(14), dp(3))
-        fun paint() {
-            background = if (transparent) TvStyle.shape(context, Color.TRANSPARENT,
-                if (hasFocus()) TvStyle.text else Color.TRANSPARENT, radius = 12)
-                else TvStyle.card(context, hasFocus(), isSelected)
-            setTextColor(if (transparent && isSelected) TvStyle.accent else TvStyle.text)
+
+    /** Number on top, the existing marker (当前 / 上次 / 已看) underneath at 9.5sp. */
+    private fun tileText(number: String, marker: String?, markerColor: Int): CharSequence {
+        if (marker == null) return number
+        return SpannableString("$number\n$marker").apply {
+            val from = number.length + 1
+            setSpan(RelativeSizeSpan(MARKER_SP / TILE_SP), from, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(markerColor), from, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        setOnFocusChangeListener { _, _ -> paint() }
-        setOnClickListener { action() }
-        paint()
     }
+
+    /** 74×50dp on the detail page (spec 5.4); in the player panel tiles share the row width. */
+    private fun tileParams() =
+        (if (transparent) LayoutParams(0, dp(50), 1f) else LayoutParams(dp(74), dp(50))).apply { rightMargin = dp(10) }
 
     init {
         orientation = VERTICAL
-        val ranges = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        val strip = LinearLayout(context)
-        val scroll = HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
-            isFocusable = false
-            addView(strip)
-        }
-        ranges.addView(scroll, LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(12) })
+        clipChildren = false
+        clipToPadding = false
         val maxGroup = (count - 1).coerceAtLeast(0) / 20
-        for (index in 0..maxGroup) {
-            val start = index * 20 + 1
-            val end = minOf((index + 1) * 20, count)
-            val cell = button("$start–$end", index == group) { if (index != group) onGroup(index) }.apply {
-                tag = "episode-group-$index"
-                contentDescription = "第 $start 至 $end 集分组"
-                textSize = 13f
-                minWidth = dp(88)
-                setPadding(dp(14), 0, dp(14), 0)
-                fun paintGroup() {
-                    setTextColor(if (isSelected) TvStyle.accent else if (hasFocus()) TvStyle.text else TvStyle.muted)
-                    setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
-                    background = TvStyle.shape(context,
-                        if (!transparent && (isSelected || hasFocus())) TvStyle.raised else Color.TRANSPARENT,
-                        if (hasFocus()) TvStyle.text else Color.TRANSPARENT, radius = 20)
-                }
-                setOnFocusChangeListener { _, _ -> paintGroup() }
-                paintGroup()
-            }
-            groupButtons += cell
-            strip.addView(cell, LayoutParams(-2, dp(40)).apply { rightMargin = dp(6) })
+        jump = TextView(context).apply {
+            id = View.generateViewId()
+            text = "跳转集数"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            isFocusable = true
+            isFocusableInTouchMode = !touchMode
+            isClickable = true
+            setPadding(dp(16), 0, dp(16), 0)
+            background = TvStyle.card(context, false, kind = FocusKind.BUTTON)
+            setTextColor(TvStyle.text)
+            TvFocus.apply(this, FocusKind.BUTTON) { focused -> setTextColor(if (focused) TvStyle.onFocus else TvStyle.text) }
+            setOnClickListener { onJump(focusedEpisode, this) }
         }
-        jump = button("跳转集数") { onJump(focusedEpisode, jump) }
-        if (showJump) ranges.addView(jump, LayoutParams(-2, dp(44)))
-        addView(ranges, LayoutParams(-1, dp(54)))
+        val labels = (0..maxGroup).map { index -> "${index * 20 + 1}–${minOf((index + 1) * 20, count)}" }
+        val ranges = segmentedControl(context, labels, group, { index -> if (index != group) onGroup(index) },
+            if (showJump) jump else null)
+        labels.indices.forEach { index ->
+            val cell = ranges.findViewWithTag<TextView>("segment-$index")
+            cell.tag = "episode-group-$index"
+            cell.contentDescription = "第 ${index * 20 + 1} 至 ${minOf((index + 1) * 20, count)} 集分组"
+            cell.isFocusableInTouchMode = !touchMode
+            groupButtons += cell
+        }
+        addView(ranges, LayoutParams(-1, dp(46)))
         addView(TextView(context).apply {
             text = if (touchMode) "点按集数播放" else "高亮为当前集 · 上次为续播位置 · 方向键选择，确定播放"
             textSize = 12f
             setTextColor(TvStyle.muted)
-            setPadding(0, 0, 0, dp(6))
+            setPadding(dp(6), dp(4), 0, dp(4))
         })
         (group * 20 until minOf((group + 1) * 20, count)).toList().chunked(columns).forEach { numbers ->
-            val row = LinearLayout(context)
+            val row = LinearLayout(context).apply {
+                clipChildren = false
+                clipToPadding = false
+                // 1.10 focus scale on a 74×50 tile overflows by ~4dp per side.
+                setPadding(dp(6), dp(5), dp(6), dp(5))
+            }
             numbers.forEach { index ->
-                val cell = button("${index + 1}" + when {
-                    index == current -> "\n当前"
-                    index == lastWatched -> if (lastCompleted) "\n已看" else "\n上次"
-                    else -> ""
-                }, index == current) { onSelect(index) }.apply {
+                val marker = when {
+                    index == current -> "当前"
+                    index == lastWatched -> if (lastCompleted) "已看" else "上次"
+                    else -> null
+                }
+                val number = "${index + 1}"
+                val normal = tileText(number, marker, if (index == current) TvStyle.accent else TvStyle.muted)
+                val focusedText = tileText(number, marker, TvStyle.onFocus)
+                val cell = TextView(context).apply {
+                    id = View.generateViewId()
                     tag = "episode-$index"
-                    textSize = 12f
+                    text = normal
+                    textSize = TILE_SP
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
                     includeFontPadding = false
-                    setPadding(dp(2), dp(3), dp(2), dp(3))
+                    isFocusable = true
+                    isFocusableInTouchMode = !touchMode
+                    isClickable = true
+                    isSelected = index == current
+                    setPadding(dp(2), dp(2), dp(2), dp(2))
                     contentDescription = "第 ${index + 1} 集"
-                    val paint = onFocusChangeListener
-                    setOnFocusChangeListener { view, focused ->
-                        paint?.onFocusChange(view, focused)
+                    fun paint(focused: Boolean) {
+                        background = TvStyle.card(context, focused, isSelected, FocusKind.EPISODE)
+                        setTextColor(if (focused) TvStyle.onFocus else TvStyle.text)
+                        text = if (focused) focusedText else normal
+                    }
+                    paint(false)
+                    TvFocus.apply(this, FocusKind.EPISODE) { focused ->
+                        paint(focused)
                         if (focused) focusedEpisode = index
                     }
+                    setOnClickListener { onSelect(index) }
                 }
-                row.addView(cell, LayoutParams(0, dp(52), 1f).apply { rightMargin = dp(6) })
+                row.addView(cell, tileParams())
                 episodes += cell
             }
-            repeat(columns - numbers.size) { row.addView(Space(context), LayoutParams(0, dp(52), 1f).apply { rightMargin = dp(6) }) }
-            addView(row, LayoutParams(-1, dp(60)))
+            // The player's panel is as wide as the screen allows: tiles share the row there.
+            if (transparent) repeat(columns - numbers.size) { row.addView(Space(context), tileParams()) }
+            addView(row, LayoutParams(-1, -2))
         }
         val activeGroup = groupButtons[group.coerceIn(groupButtons.indices)]
         groupButtons.forEachIndexed { i, cell ->
@@ -135,6 +150,10 @@ internal class EpisodeSelectorView(
             cell.nextFocusUpId = if (i >= columns) episodes[i - columns].id else activeGroup.id
             cell.nextFocusDownId = episodes.getOrNull(i + columns)?.id ?: cell.id
         }
-        scroll.post { scroll.scrollTo((activeGroup.left - scroll.width / 2 + activeGroup.width / 2).coerceAtLeast(0), 0) }
+    }
+
+    private companion object {
+        const val TILE_SP = 16f
+        const val MARKER_SP = 9.5f
     }
 }

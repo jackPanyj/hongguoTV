@@ -334,7 +334,10 @@ class PosterCoverFillTest {
             layout(related, 864, 360)
             val relatedImage = descendants(related).filterIsInstance<ImageView>().single()
             assertEquals(ImageView.ScaleType.CENTER_CROP, relatedImage.scaleType)
-            assertPosterAspect(relatedImage.width, relatedImage.height, "RelatedWorksView card")
+            // Related works are landscape cards (spec 5.4): 150×84dp, centre-cropped.
+            val density = activity.resources.displayMetrics.density
+            assertEquals((150 * density).toInt(), relatedImage.width)
+            assertEquals((84 * density).toInt(), relatedImage.height)
         } finally {
             controller.pause().stop().destroy()
         }
