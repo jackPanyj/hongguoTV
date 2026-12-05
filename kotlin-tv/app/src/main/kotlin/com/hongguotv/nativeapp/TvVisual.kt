@@ -11,7 +11,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.Switch
 import android.widget.TextView
 
 /** Shared visual language for browsing pages, modal panels and playback controls. */
@@ -178,55 +177,172 @@ internal fun segmentedControl(
     return bar
 }
 
-/** Keeps the complete label as accessible text; draws label and current value separately. */
+/**
+ * Value (and chevron) color on a settings row: [TvStyle.muted] at rest; on the focus fill the
+ * [TvStyle.onFocus] ink at 55% (black 55% on the dark theme's white row, white 55% on the light
+ * theme's dark row) so it stays readable.
+ */
+internal fun settingsValueColor(focused: Boolean): Int =
+    if (focused) TvStyle.onFocus.let { Color.argb(140, Color.red(it), Color.green(it), Color.blue(it)) }
+    else TvStyle.muted
+
+/**
+ * Keeps the complete label as accessible text; draws label and current value separately.
+ * Text "名称  ·  值" draws the name on the left and "值 ›" on the right; without a value only "›".
+ * The label uses the view's text color at rest and [TvStyle.onFocus] while focused.
+ */
 internal class SettingsValueView(context: Context) : TextView(context) {
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val metrics = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG)
     init { setSingleLine(true) }
     override fun onDraw(canvas: Canvas) {
         val parts = text.toString().split("  ·  ", limit = 2)
-        val right = parts.getOrNull(1) ?: "›"
+        val focused = hasFocus()
+        val density = resources.displayMetrics.density
         ink.typeface = typeface
         ink.textSize = textSize
+        metrics.set(ink)
+        val chevron = "›"
+        val chevronWidth = ink.measureText(chevron)
         val available = (width - paddingLeft - paddingRight).toFloat().coerceAtLeast(0f)
-        val valueText = TextUtils.ellipsize(right, android.text.TextPaint(ink), available * .45f, TextUtils.TruncateAt.END).toString()
-        val valueWidth = ink.measureText(valueText)
-        val gap = 18 * resources.displayMetrics.density
-        val title = TextUtils.ellipsize(parts[0], android.text.TextPaint(ink),
-            (available - valueWidth - gap).coerceAtLeast(0f), TextUtils.TruncateAt.END).toString()
+        val valueGap = 8 * density
+        val valueText = parts.getOrNull(1)?.let {
+            TextUtils.ellipsize(it, metrics, (available * .45f - chevronWidth - valueGap).coerceAtLeast(0f),
+                TextUtils.TruncateAt.END).toString()
+        }
+        val valueWidth = valueText?.let { ink.measureText(it) + valueGap } ?: 0f
+        val gap = 18 * density
+        val title = TextUtils.ellipsize(parts[0], metrics,
+            (available - valueWidth - chevronWidth - gap).coerceAtLeast(0f), TextUtils.TruncateAt.END).toString()
         val baseline = height / 2f - (ink.fontMetrics.ascent + ink.fontMetrics.descent) / 2
-        ink.color = TvVisual.primary
+        ink.color = if (focused) TvStyle.onFocus else currentTextColor
         canvas.drawText(title, paddingLeft.toFloat(), baseline, ink)
-        ink.color = if (hasFocus()) TvVisual.focusedValue else TvVisual.value
-        canvas.drawText(valueText, width - paddingRight - valueWidth, baseline, ink)
+        val end = width - paddingRight.toFloat()
+        ink.color = if (focused) settingsValueColor(true) else TvStyle.tertiary
+        canvas.drawText(chevron, end - chevronWidth, baseline, ink)
+        if (valueText != null) {
+            ink.color = settingsValueColor(focused)
+            canvas.drawText(valueText, end - chevronWidth - valueWidth, baseline, ink)
+        }
     }
 }
 
-/** One focus target per settings row; this child only displays the boolean value. */
-internal class SettingsSwitch(context: Context) : Switch(context) {
-    var rowFocused: Boolean = false
-        set(value) { field = value; invalidate() }
+/**
+ * iOS switch for a settings row (42x25dp): green [TvStyle.positive] track when on, translucent
+ * gray when off, white knob. Display only: the row owns focus and toggles [isChecked].
+ */
+internal class AppleSwitch(context: Context) : View(context) {
+    var isChecked: Boolean = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+    val trackColor: Int get() = if (isChecked) TvStyle.positive else OFF
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val track = RectF()
+
+    init {
+        isFocusable = false
+        isClickable = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val d = resources.displayMetrics.density
-        setMeasuredDimension(resolveSize((54 * d).toInt(), widthMeasureSpec), resolveSize((30 * d).toInt(), heightMeasureSpec))
+        setMeasuredDimension(resolveSize((42 * d).toInt(), widthMeasureSpec), resolveSize((25 * d).toInt(), heightMeasureSpec))
     }
+
     override fun onDraw(canvas: Canvas) {
         val d = resources.displayMetrics.density
-        val h = minOf(height.toFloat(), 26 * d)
+        val h = minOf(height.toFloat(), 25 * d)
         val top = (height - h) / 2
-        val inset = 2 * d
-        val rect = RectF(inset, top + inset, width - inset, top + h - inset)
-        ink.color = if (isChecked) TvVisual.accent else TvStyle.outline
-        canvas.drawRoundRect(rect, h / 2, h / 2, ink)
-        if (rowFocused) {
-            ink.style = Paint.Style.STROKE
-            ink.strokeWidth = d
-            ink.color = TvVisual.focusedValue
-            canvas.drawRoundRect(RectF(d / 2, top + d / 2, width - d / 2, top + h - d / 2), h / 2, h / 2, ink)
-            ink.style = Paint.Style.FILL
-        }
-        val radius = h / 2 - 5 * d
+        track.set(0f, top, width.toFloat(), top + h)
+        ink.color = trackColor
+        canvas.drawRoundRect(track, h / 2, h / 2, ink)
+        val radius = h / 2 - 2 * d
         ink.color = Color.WHITE
-        canvas.drawCircle(if (isChecked) width - h / 2 else h / 2, height / 2f, radius, ink)
+        canvas.drawCircle(if (isChecked) width - h / 2 else h / 2, top + h / 2, radius, ink)
+    }
+
+    private companion object {
+        /** rgba(120,120,128,.36): visible on the black page, the white focus row and the light theme. */
+        val OFF = Color.argb(92, 120, 120, 128)
+    }
+}
+
+/**
+ * iOS grouped list (spec 5.5): an optional group name above a rounded card (white 7.5%, 14dp)
+ * holding rows separated by 16dp-inset hairlines, and an optional footnote below; both texts in
+ * [TvStyle.tertiary]. The separators next to the focused row hide so the white row stands alone.
+ */
+internal class SettingsGroup(context: Context, title: String?, footnote: String?) : LinearLayout(context) {
+    private val density = context.resources.displayMetrics.density
+    private fun dp(n: Float) = (n * density).toInt()
+    val titleView: TextView?
+    val card: LinearLayout
+    val footnoteView: TextView?
+    val rows = mutableListOf<View>()
+    val separators = mutableListOf<View>()
+    private var focusedRow = -1
+    private val reveal = Rect()
+
+    init {
+        orientation = VERTICAL
+        clipChildren = false
+        clipToPadding = false
+        titleView = title?.let {
+            caption(it).also { view ->
+                view.setPadding(dp(16f), 0, dp(16f), dp(7f))
+                addView(view, LayoutParams(-1, -2))
+            }
+        }
+        card = LinearLayout(context).apply {
+            orientation = VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            background = TvStyle.shape(context, cardColor(), radius = 14)
+        }
+        addView(card, LayoutParams(-1, -2))
+        footnoteView = footnote?.let {
+            caption(it).also { view ->
+                view.setPadding(dp(16f), dp(7f), dp(16f), 0)
+                view.setLineSpacing(0f, 1.3f)
+                addView(view, LayoutParams(-1, -2))
+            }
+        }
+    }
+
+    private fun caption(value: String) = TextView(context).apply {
+        text = value
+        textSize = 12f
+        includeFontPadding = false
+        setTextColor(TvStyle.tertiary)
+    }
+
+    /** Appends [row]; its existing focus listener keeps running before the separators update. */
+    fun add(row: View) {
+        if (rows.isNotEmpty()) {
+            val line = View(context).apply { setBackgroundColor(TvStyle.separator) }
+            card.addView(line, LayoutParams(-1, maxOf(1, dp(1f))).apply { leftMargin = dp(16f) })
+            separators += line
+        }
+        val index = rows.size
+        rows += row
+        card.addView(row, LayoutParams(-1, -2))
+        val prior = row.onFocusChangeListener
+        row.setOnFocusChangeListener { view, focused ->
+            prior?.onFocusChange(view, focused)
+            if (focused) focusedRow = index else if (focusedRow == index) focusedRow = -1
+            separators.forEachIndexed { i, line ->
+                line.visibility = if (focusedRow == i || focusedRow == i + 1) View.INVISIBLE else View.VISIBLE
+            }
+            // Keep the group name (first row) or footnote (last row) on screen while scrolling.
+            if (focused && (index == 0 || index == rows.lastIndex) && height > 0) {
+                val rowTop = card.top + view.top
+                reveal.set(0, if (index == 0) 0 else rowTop, width, if (index == rows.lastIndex) height else rowTop + view.height)
+                requestRectangleOnScreen(reveal, true)
+            }
+        }
+    }
+
+    private companion object {
+        fun cardColor() = if (TvStyle.current.id == "light") TvStyle.surface else Color.argb(19, 255, 255, 255)
     }
 }

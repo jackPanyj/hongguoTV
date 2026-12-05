@@ -2556,82 +2556,102 @@ class MainActivity : Activity() {
     // 分类与内容并列显示；焦点位置仅在当前应用会话内记忆。
     private fun settings(parent: LinearLayout) {
         parent.addView(Space(this), lp(1, dp(20)))
-        val layout = row().apply { gravity = Gravity.TOP }
+        // Focused rows grow to 1.02: nothing between them and the scroll view clips, and the
+        // sidebar / content paddings leave room for the overflow.
+        val layout = row().apply { gravity = Gravity.TOP; clipChildren = false; clipToPadding = false }
         parent.addView(layout, lp(-1, 0).apply { weight = 1f })
-        val sidebar = column()
-        layout.addView(sidebar, lp(dp(170), -1).apply { rightMargin = dp(22) })
+        val sidebar = column().apply { clipChildren = false; clipToPadding = false; setPadding(dp(4), dp(2), dp(4), dp(2)) }
+        layout.addView(sidebar, lp(dp(190), -1).apply { rightMargin = dp(18) })
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; isFillViewport = false }
         val content = column().apply {
-            setPadding(dp(20), dp(14), dp(20), dp(14))
-            background = TvVisual.panel(this@MainActivity)
+            setPadding(dp(12), dp(4), dp(12), dp(14))
+            clipChildren = false
+            clipToPadding = false
         }
         scroll.addView(content, android.widget.FrameLayout.LayoutParams(-1, -2))
         layout.addView(scroll, lp(0, -1).apply { weight = 1f })
         val categories = listOf("检查更新", "播放", "外观与操作", "账户", "关于应用")
         val entries = mutableListOf<View>()
+        var currentGroup: SettingsGroup? = null
+        // iOS grouped list: rows go into the latest group; footnotes hold the explanations.
+        fun group(title: String?, footnote: String? = null): SettingsGroup =
+            SettingsGroup(this, title, footnote).also {
+                content.addView(it, lp(-1, -2).apply { bottomMargin = dp(18) })
+                currentGroup = it
+            }
         fun setting(label: String, action: () -> Unit): TextView {
             val view = SettingsValueView(this).apply {
+                id = View.generateViewId()
+                isFocusable = true
+                isFocusableInTouchMode = true
                 text = label
-                textSize = 16f
-                minimumHeight = dp(46)
-                focusStyle(this)
-                setPadding(dp(20), dp(8), dp(18), dp(8))
-                background = TvVisual.row(this@MainActivity, false)
-                setOnFocusChangeListener { _, focused ->
-                    background = TvVisual.row(this@MainActivity, focused)
-                    invalidate()
-                }
+                textSize = 14f
+                setTextColor(white)
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = dp(44)
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                // Unfocused rows are transparent on the group card; focused = white focus fill.
+                TvFocus.apply(this, FocusKind.ROW) { focused -> if (!focused) background = null; invalidate() }
                 setOnClickListener { action() }
             }
-            content.addView(view, lp(-1, -2).apply { bottomMargin = dp(4) })
+            (currentGroup ?: group(null)).add(view)
             entries += view
             return view
         }
         fun toggle(label: String, checked: Boolean, change: (Boolean) -> Unit): LinearLayout {
             val view = row().apply {
-                focusStyle(this)
-                setPadding(dp(20), dp(11), dp(14), dp(11))
-                minimumHeight = dp(46)
-                background = TvVisual.row(this@MainActivity, false)
-                setOnFocusChangeListener { _, focused -> background = TvVisual.row(this@MainActivity, focused) }
+                id = View.generateViewId()
+                isFocusable = true
+                isFocusableInTouchMode = true
+                setPadding(dp(16), dp(8), dp(12), dp(8))
+                minimumHeight = dp(44)
             }
-            view.addView(text(label, 15f), lp(0, -2).apply { weight = 1f })
-            val control = SettingsSwitch(this).apply {
-                isChecked = checked
-                isClickable = false
-                isFocusable = false
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                if (android.os.Build.VERSION.SDK_INT >= 23) thumbTintList = android.content.res.ColorStateList.valueOf(white)
-                if (android.os.Build.VERSION.SDK_INT >= 23) trackTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, TvStyle.outline))
-            }
+            val name = text(label, 14f)
+            view.addView(name, lp(0, -2).apply { weight = 1f; rightMargin = dp(12) })
+            val control = AppleSwitch(this).apply { isChecked = checked }
             view.addView(control)
-            view.setOnFocusChangeListener { _, focused ->
-                view.background = TvVisual.row(this@MainActivity, focused)
-                (view.getChildAt(0) as? TextView)?.setTextColor(TvVisual.primary)
-                control.rowFocused = focused
+            TvFocus.apply(view, FocusKind.ROW) { focused ->
+                if (!focused) view.background = null
+                name.setTextColor(if (focused) TvStyle.onFocus else white)
             }
             fun describe() { view.contentDescription = "$label，${if (control.isChecked) "开启" else "关闭"}，按确定切换" }
             describe()
             view.setOnClickListener { control.isChecked = !control.isChecked; change(control.isChecked); describe() }
-            content.addView(view, lp(-1, -2).apply { bottomMargin = dp(8) })
+            (currentGroup ?: group(null)).add(view)
             entries += view
             return view
         }
+        // Category list: current = white 12% (raised) capsule, focused = focus fill, gray "›".
+        fun paintCategory(view: TextView, category: Int, focused: Boolean) {
+            val current = settingsGroup == category
+            view.background = when {
+                focused -> TvStyle.card(this, true, false, FocusKind.ROW)
+                current -> TvStyle.card(this, false, true, FocusKind.ROW)
+                else -> null
+            }
+            view.setTextColor(if (current) white else muted)
+            view.setTypeface(null, if (current) Typeface.BOLD else Typeface.NORMAL)
+            view.invalidate()
+        }
         lateinit var render: (Int) -> Unit
         val buttons = categories.mapIndexed { index, title ->
-            button(title, onClick = {
-                if (settingsGroup != index) render(index)
-                settingsRows.getOrNull(settingsPositions[index].coerceAtMost(settingsRows.lastIndex))?.requestFocus()
-            }).apply {
+            SettingsValueView(this).apply {
+                id = View.generateViewId()
                 tag = "settings-category-$index"
-                minHeight = dp(52)
+                text = title
+                textSize = 14f
+                isFocusable = true
+                isFocusableInTouchMode = true
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(22), dp(10), dp(12), dp(10))
-                sidebar.addView(this, lp(-1, -2).apply { bottomMargin = dp(8) })
-                setOnFocusChangeListener { _, focused ->
+                setPadding(dp(14), 0, dp(14), 0)
+                sidebar.addView(this, lp(-1, dp(40)).apply { bottomMargin = dp(4) })
+                TvFocus.apply(this, FocusKind.ROW) { focused ->
                     if (focused) render(index)
-                    background = TvVisual.row(this@MainActivity, focused, settingsGroup == index, category = true)
-                    setTextColor(if (focused || settingsGroup == index) TvVisual.focusedValue else muted)
+                    paintCategory(this, index, focused)
+                }
+                setOnClickListener {
+                    if (settingsGroup != index) render(index)
+                    settingsRows.getOrNull(settingsPositions[index].coerceAtMost(settingsRows.lastIndex))?.requestFocus()
                 }
             }
         }
@@ -2640,18 +2660,19 @@ class MainActivity : Activity() {
             settingsGroup = index
             entries.clear()
             settingsAccountStatus = null
+            currentGroup = null
             content.removeAllViews()
             scroll.scrollTo(0, 0)
-            content.addView(text(categories[index], 20f).apply { setTypeface(null, Typeface.BOLD) })
-            content.addView(View(this).apply { setBackgroundColor(TvStyle.outline) }, lp(-1, dp(1)).apply { topMargin = dp(12); bottomMargin = dp(10) })
+            content.addView(text(categories[index], 20f).apply {
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(4), dp(4), 0, dp(16))
+            })
             when (index) {
                 0 -> {
-                    content.addView(text("当前版本  ·  ${BuildConfig.VERSION_NAME}", 17f).apply {
-                        setPadding(0, dp(4), 0, dp(12))
+                    content.addView(text("当前版本  ·  ${BuildConfig.VERSION_NAME}", 14f, muted).apply {
+                        setPadding(dp(16), 0, 0, dp(14))
                     })
-                    content.addView(text("主动检查新版本，查看更新并下载安装。", 15f, muted).apply {
-                        setPadding(0, 0, 0, dp(16))
-                    })
+                    group("软件更新", "主动检查新版本，查看更新并下载安装。")
                     lateinit var updates: TextView
                     updates = setting("检查更新") { updater.show(updates) }
                     lateinit var route: TextView
@@ -2669,12 +2690,20 @@ class MainActivity : Activity() {
                     }
                 }
                 1 -> {
+                    group("画质", "关闭后保持所选清晰度；片源不足时使用最高可用档，播放失败时可手动切换清晰度或解码方式。")
                     lateinit var qualityButton: TextView
                     qualityButton = setting("默认清晰度  ·  ${library.maxQuality}P") { showQualityPicker(qualityButton, false) }
                     toggle("自动降低清晰度", library.autoQualityDowngrade) { setAutoQualityDowngrade(it, false) }
-                    content.addView(text("关闭后保持所选清晰度；片源不足时使用最高可用档，播放失败时可手动切换清晰度或解码方式。", 14f, muted))
+                    lateinit var decoder: TextView
+                    decoder = setting("解码方式  ·  ${library.videoDecoderMode.label}") { showVideoDecoderPicker(decoder, false) }
+                    group("播放")
                     lateinit var speed: TextView
                     speed = setting("默认倍速  ·  ${PlaybackSpeed.label(library.playbackSpeed)}") { showSpeedPicker(speed, false) }
+                    toggle("自动连播", library.autoNext) { library.autoNext = it }
+                    toggle("显示网速", library.showNetworkSpeed) { library.showNetworkSpeed = it }
+                    toggle("跨季自动连播（需开启自动连播）", library.seasonAutoplay) { library.seasonAutoplay = it }
+                    toggle("看完整部后自动接相关剧单下一部（需开启自动连播）", library.seriesAutoplay) { library.seriesAutoplay = it }
+                    toggle("常驻播放进度", library.alwaysShowProgress) { library.alwaysShowProgress = it }
                     lateinit var danmaku: TextView
                     danmaku = setting("弹幕设置") { social.settings(danmaku) }
                     lateinit var frame: TextView
@@ -2683,10 +2712,9 @@ class MainActivity : Activity() {
                     rotationButton = setting("画面旋转  ·  ${library.videoRotation}°") { showRotationPicker(rotationButton) }
                     toggle("竖屏播放", library.portraitPlayback) { library.portraitPlayback = it }
                         .isFocusableInTouchMode = false
-                    lateinit var decoder: TextView
-                    decoder = setting("解码方式  ·  ${library.videoDecoderMode.label}") { showVideoDecoderPicker(decoder, false) }
                     lateinit var route: TextView
                     route = setting("播放线路  ·  ${library.playbackRoute.label}") { showRoutePicker(route, false) }
+                    group("存储")
                     lateinit var videoCache: TextView
                     fun showCacheUsage() = Thread {
                         val used = VideoCache.usedBytes(applicationContext)
@@ -2701,13 +2729,9 @@ class MainActivity : Activity() {
                         }
                     }
                     showCacheUsage()
-                    toggle("常驻播放进度", library.alwaysShowProgress) { library.alwaysShowProgress = it }
-                    toggle("显示网速", library.showNetworkSpeed) { library.showNetworkSpeed = it }
-                    toggle("自动连播", library.autoNext) { library.autoNext = it }
-                    toggle("跨季自动连播（需开启自动连播）", library.seasonAutoplay) { library.seasonAutoplay = it }
-                    toggle("看完整部后自动接相关剧单下一部（需开启自动连播）", library.seriesAutoplay) { library.seriesAutoplay = it }
                 }
                 2 -> {
+                    group("外观")
                     lateinit var theme: TextView
                     theme = setting("界面主题  ·  ${TvStyle.current.label}") {
                         tvTools.choose("界面主题", TvStyle.themes.map { it.label }, theme, { choice ->
@@ -2716,6 +2740,15 @@ class MainActivity : Activity() {
                             showCatalog()
                         }, selected = TvStyle.themes.indexOf(TvStyle.current))
                     }
+                    val clocks = listOf("关闭", "操作时显示", "始终显示")
+                    lateinit var clock: TextView
+                    clock = setting("播放时钟  ·  ${clocks[library.clockMode]}") {
+                        tvTools.choose("播放时钟", clocks, clock, { choice ->
+                            library.clockMode = choice
+                            clock.text = "播放时钟  ·  ${clocks[choice]}"
+                        }, selected = library.clockMode)
+                    }
+                    group("启动")
                     val labels = listOf("首页", "找剧", "排行榜", "收藏", "观看历史", "账户预约", "设置", "搜索", "随心看")
                     lateinit var startup: TextView
                     startup = setting("启动页面  ·  ${labels[library.startupPage]}") {
@@ -2725,24 +2758,14 @@ class MainActivity : Activity() {
                         }, selected = library.startupPage)
                     }
                     toggle("随心看自动播放", library.homeAutoplay) { library.homeAutoplay = it }
-                    val clocks = listOf("关闭", "操作时显示", "始终显示")
-                    lateinit var clock: TextView
-                    clock = setting("播放时钟  ·  ${clocks[library.clockMode]}") {
-                        tvTools.choose("播放时钟", clocks, clock, { choice ->
-                            library.clockMode = choice
-                            clock.text = "播放时钟  ·  ${clocks[choice]}"
-                        }, selected = library.clockMode)
-                    }
                 }
                 3 -> {
-                    content.addView(text(accountSettingsLabel(), 15f, muted).apply {
-                        settingsAccountStatus = this
-                        setPadding(0, 0, 0, dp(14))
-                    })
+                    settingsAccountStatus = group("账户", accountSettingsLabel()).footnoteView
                     setting("登录与账户管理") { cloudAccount.show() }
                     setting("手机控制台 · 搜索 / 遥控 / 账户片单") { phoneConsole.show(null) }
                 }
                 4 -> {
+                    group("关于")
                     lateinit var about: TextView
                     about = setting("关于hongguoTV") {
                         tvTools.info("关于hongguoTV", "hongguoTV · 非官方客户端\n基于 N3urda/hongguoTV\n功能同步：tsukiyo-zero/hongguoTV\n版本：${BuildConfig.VERSION_NAME}\n项目：https://github.com/N3urda/hongguoTV\n\n本应用与红果官方无隶属关系。", about)
@@ -2769,8 +2792,7 @@ class MainActivity : Activity() {
                 view.nextFocusRightId = settingsRows[settingsPositions[index].coerceAtMost(settingsRows.lastIndex)].id
                 view.nextFocusUpId = buttons.getOrNull(category - 1)?.id ?: nav[tab].id
                 view.nextFocusDownId = buttons.getOrNull(category + 1)?.id ?: view.id
-                view.background = TvVisual.row(this@MainActivity, view.hasFocus(), category == index, category = true)
-                view.setTextColor(if (view.hasFocus() || category == index) TvVisual.focusedValue else muted)
+                paintCategory(view, category, view.hasFocus())
             }
             nav.forEach { it.nextFocusDownId = buttons[index].id }
         }

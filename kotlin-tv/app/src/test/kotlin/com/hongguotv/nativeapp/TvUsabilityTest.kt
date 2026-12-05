@@ -338,9 +338,9 @@ class TvUsabilityTest {
             appearance.requestFocus()
             appearance.performClick()
             assertTrue(texts(root).first { it.text.toString().startsWith("播放时钟") }.hasFocus())
-            val switches = mutableListOf<android.widget.Switch>()
+            val switches = mutableListOf<AppleSwitch>()
             fun findSwitches(view: View) {
-                if (view is android.widget.Switch) switches += view
+                if (view is AppleSwitch) switches += view
                 if (view is ViewGroup) for (i in 0 until view.childCount) findSwitches(view.getChildAt(i))
             }
             findSwitches(root)
