@@ -450,6 +450,7 @@ class AccountController(private val activity: Activity, private val play: (Cloud
         dialog?.dismiss()
         dialog = builder.create()
         dialog?.show()
+        dialog?.let(TvVisual::focusPositive)
     }
 
     fun show() {

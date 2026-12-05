@@ -39,6 +39,31 @@ class CatalogShellTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test fun railFocusSwitchesPageAfterItSettlesAndSkipsPassedItems() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val previewed = mutableListOf<Int>()
+        val shell = CatalogShell(controller.get(), preview = { previewed += it }) {}
+        try {
+            controller.get().setContentView(shell)
+            shell.select(0)
+            shell.measure(android.view.View.MeasureSpec.makeMeasureSpec(960, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(540, android.view.View.MeasureSpec.EXACTLY))
+            shell.layout(0, 0, 960, 540)
+            shell.navigation[0].requestFocus()
+            fun down() { shell.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN)) }
+            // 首页 → 随心看 → 找剧 → 搜索 → 排行榜，快速扫过：中间项不切页。
+            repeat(4) { down() }
+            assertEquals("passed items", emptyList<Int>(), previewed)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(400, java.util.concurrent.TimeUnit.MILLISECONDS)
+            assertEquals(listOf(2), previewed)
+            assertTrue(shell.navigation[2].hasFocus())
+            // 停在已选中的页面上不重复切换。
+            shell.select(2)
+            shell.navigation[0].requestFocus(); shell.navigation[2].requestFocus()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            assertEquals(listOf(2), previewed)
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test
     @Config(qualifiers = "w640dp-h360dp-land-mdpi")
     fun compactRailKeepsSettingsAndScanVisible() {

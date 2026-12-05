@@ -13,7 +13,13 @@ import android.widget.TextView
 internal interface HandlesHorizontalKeys
 
 /** Fixed navigation rail. Content geometry never changes when the rail gains focus. */
-internal class CatalogShell(context: Context, private val phone: (View) -> Unit = {}, private val navigate: (Int) -> Unit) : LinearLayout(context) {
+internal class CatalogShell(
+    context: Context,
+    private val phone: (View) -> Unit = {},
+    /** Rail focus that settles on another page switches to it while focus stays on the rail. */
+    private val preview: (Int) -> Unit = {},
+    private val navigate: (Int) -> Unit,
+) : LinearLayout(context) {
     val body = LinearLayout(context).apply { orientation = VERTICAL }
     private val rail = LinearLayout(context).apply {
         orientation = VERTICAL
@@ -25,6 +31,14 @@ internal class CatalogShell(context: Context, private val phone: (View) -> Unit 
     private val buttons = mutableListOf<TextView>()
     private var remembered: View? = null
     private var selectedDestination = 0
+    private var pendingPreview = -1
+    private val focusClock = android.os.Handler(android.os.Looper.getMainLooper())
+    private val followFocus = Runnable {
+        val target = pendingPreview
+        pendingPreview = -1
+        val button = buttons.getOrNull(destinations.indexOfFirst { it.first == target })
+        if (button?.hasFocus() == true && target != selectedDestination) preview(target)
+    }
     val navigation: List<TextView>
         get() = (0..8).map { index -> buttons[destinations.indexOfFirst { it.first == if (index in 3..5) 3 else index }] }
 
@@ -64,7 +78,15 @@ internal class CatalogShell(context: Context, private val phone: (View) -> Unit 
                 fun paint() {
                     paintNavigation(this)
                 }
-                TvFocus.apply(this, FocusKind.RAIL) { paint() }
+                TvFocus.apply(this, FocusKind.RAIL) { focused ->
+                    paint()
+                    // Wait for focus to settle so passing items on the way down never rebuild pages.
+                    focusClock.removeCallbacks(followFocus)
+                    if (focused && index != 9 && index != selectedDestination) {
+                        pendingPreview = index
+                        focusClock.postDelayed(followFocus, FOLLOW_FOCUS_DELAY_MS)
+                    }
+                }
                 setOnClickListener { if (index == 9) phone(this) else if (index != selectedDestination) navigate(index) else restoreContent() }
                 paint()
             }
@@ -177,5 +199,14 @@ internal class CatalogShell(context: Context, private val phone: (View) -> Unit 
             return true
         }
         return handled
+    }
+
+    override fun onDetachedFromWindow() {
+        focusClock.removeCallbacks(followFocus)
+        super.onDetachedFromWindow()
+    }
+
+    private companion object {
+        const val FOLLOW_FOCUS_DELAY_MS = 300L
     }
 }

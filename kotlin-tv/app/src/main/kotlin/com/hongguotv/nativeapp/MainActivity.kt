@@ -987,8 +987,10 @@ class MainActivity : Activity() {
     }
 
     // 导航按钮的点击入口：记录当前栏目状态，再切换到目标栏目。
-    private fun switchTab(next: Int) {
-        val keepNavigationFocus = nav.any { it.hasFocus() }
+    private fun switchTab(next: Int) = switchTab(next, followFocus = false)
+
+    private fun switchTab(next: Int, followFocus: Boolean) {
+        val keepNavigationFocus = followFocus || nav.any { it.hasFocus() }
         if (tab == 7) {
             saveSearchDraft()
             continuousCatalog?.capture()?.let { catalogFocus = it.id }
@@ -1004,8 +1006,9 @@ class MainActivity : Activity() {
         hasMore = saved?.hasMore ?: false
         ranking = saved?.ranking
         catalogFocus = tabFocus[next].orEmpty()
-        showCatalog(load = ((next <= 2 || next == 7 && query.isNotBlank()) && catalog.isEmpty()), focusNav = keepNavigationFocus && next != 7 && next != 6)
-        if (next == 7) tvSearchPanel?.entry()?.requestFocus()
+        showCatalog(load = ((next <= 2 || next == 7 && query.isNotBlank()) && catalog.isEmpty()),
+            focusNav = keepNavigationFocus && (followFocus || next != 7 && next != 6))
+        if (next == 7 && !followFocus) tvSearchPanel?.entry()?.requestFocus()
         refreshAccountSection()
     }
 
@@ -1169,7 +1172,7 @@ class MainActivity : Activity() {
         invalidatePage()
         screen = "catalog"
         releaseCatalogViews()
-        val shell = catalogShell?.takeIf { it.parent === root } ?: CatalogShell(this, phone = { anchor -> phoneConsole.show(anchor) }) { next -> switchTab(next) }.also {
+        val shell = catalogShell?.takeIf { it.parent === root } ?: CatalogShell(this, phone = { anchor -> phoneConsole.show(anchor) }, preview = { next -> switchTab(next, followFocus = true) }) { next -> switchTab(next) }.also {
             root.removeAllViews()
             root.setBackgroundColor(TvStyle.background)
             root.addView(it, FrameLayout.LayoutParams(-1, -1))

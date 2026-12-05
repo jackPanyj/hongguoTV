@@ -103,7 +103,7 @@ class TvTools(private val activity: Activity) {
                 .setPositiveButton("确认") { _, _ -> action() }
                 .create()
         open(next, anchor)
-        next.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
+        next.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus()
     }
 
     fun choose(
@@ -602,7 +602,7 @@ class TvTools(private val activity: Activity) {
                                         }
                                         .create()
                                 open(confirm, anchor)
-                                confirm.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
+                                confirm.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus()
                             }
                         },
                         {

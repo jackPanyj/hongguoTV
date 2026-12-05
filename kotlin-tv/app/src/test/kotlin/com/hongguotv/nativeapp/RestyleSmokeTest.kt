@@ -118,11 +118,13 @@ class RestyleSmokeTest {
                 val dialog = ShadowAlertDialog.getLatestAlertDialog()
                 val cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
                 val ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                assertTrue(cancel.hasFocus())
-                assertEquals(TvStyle.focus, fill(cancel.background))
-                assertEquals(capsule, radius(cancel.background), .5f)
-                assertReadable("${theme.id} dialog button", cancel, TvStyle.focus)
-                assertEquals(TvStyle.text, ok.currentTextColor)
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                // 用户要求：弹窗出来默认焦点在「确认」上。
+                assertTrue(ok.hasFocus())
+                assertEquals(TvStyle.focus, fill(ok.background))
+                assertEquals(capsule, radius(ok.background), .5f)
+                assertReadable("${theme.id} dialog button", ok, TvStyle.focus)
+                assertEquals(TvStyle.text, cancel.currentTextColor)
                 tools.close()
             }
         } finally { tools.destroy() }

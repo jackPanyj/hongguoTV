@@ -42,6 +42,20 @@ internal object TvVisual {
         }
         dialog.window?.setBackgroundDrawable(panel(context, modal = true))
         dialog.window?.setDimAmount(.6f)
+        focusPositive(dialog)
+    }
+
+    /**
+     * Dialogs open with focus on the confirm button (user preference) unless focus already sits in
+     * the dialog's own content (a list, an input) or the confirm button is disabled.
+     */
+    fun focusPositive(dialog: AlertDialog) {
+        val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE) ?: return
+        positive.post {
+            val current = dialog.currentFocus
+            if (dialog.isShowing && positive.isShown && positive.isEnabled &&
+                (current == null || current is android.widget.Button)) positive.requestFocus()
+        }
     }
 
     fun row(context: Context, focused: Boolean, selected: Boolean = false, category: Boolean = false): Drawable =
