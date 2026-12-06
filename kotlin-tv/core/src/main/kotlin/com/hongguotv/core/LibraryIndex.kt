@@ -124,10 +124,13 @@ class LibraryIndex(
         searchRows = emptyList()
     }
 
-    fun removeHistory(id: String) {
-        historyRows = historyRows.filterNot { it.series.id == id }
-        progressById.remove(id)
-        watchedIds = watchedIds - id
+    fun removeHistory(id: String) = removeHistory(setOf(id))
+
+    fun removeHistory(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        historyRows = historyRows.filterNot { it.series.id in ids }
+        progressById.keys.removeAll(ids)
+        watchedIds = watchedIds - ids
     }
 
     fun clearHistory() {
