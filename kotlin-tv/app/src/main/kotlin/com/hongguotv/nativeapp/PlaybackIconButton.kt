@@ -15,7 +15,7 @@ internal class PlaybackIconButton(context: Context, private val action: String) 
     init {
         id = generateViewId()
         isFocusable = true
-        isFocusableInTouchMode = true
+        isFocusableInTouchMode = false
         isClickable = true
         paintFocus(false)
         // TvFocus installs a theme card first; onChange repaints with the fixed over-video pills.

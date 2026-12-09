@@ -730,7 +730,9 @@ constructor(
                 "https://api5-normal-sinfonlinec.fqnovel.com/reading/bookapi/multi-detail/v1/",
                 VendorConstants.device + mapOf("book_id" to batch.joinToString(","), "book_type" to "2"),
             )
-            val rows = Producers.parse(JSONObject(text(signed.url, signed))).filterKeys { it in batch }
+            val body = text(signed.url, signed)
+            if (body.isBlank()) throw EmptyProducerResponseException()
+            val rows = Producers.parse(JSONObject(body)).filterKeys { it in batch }
             result.putAll(rows)
             synchronized(producerCredits) {
                 producerCredits.putAll(rows)
@@ -859,7 +861,7 @@ constructor(
         RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(15)) {
             val transport = http.newBuilder().connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(8, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS).build()
-            var failure: IOException? = null
+            val failures = mutableListOf<IOException>()
             // Existing browsing signature: no account login or playback-device registration.
             for (host in listOf("api5-normal-sinfonlinea.fqnovel.com", "api5-normal-sinfonlineb.fqnovel.com")) {
                 RequestScope.ensureActive()
@@ -871,10 +873,15 @@ constructor(
                     return@withDeadline EpisodeDirectory.parse(body, expectedCount)
                 } catch (problem: IOException) {
                     RequestScope.ensureActive()
-                    failure = problem
+                    failures += problem
                 }
             }
-            throw IOException("完整分集暂不可用，请稍后重试", failure)
+            // A second node can recover a stale rejection. Only classify the directory as
+            // unavailable when every node explicitly rejected this title; timeouts remain retryable.
+            if (failures.all { it is EpisodeDirectoryUnavailableException }) throw failures.first()
+            throw IOException("完整分集暂不可用，请稍后重试", failures.last()).apply {
+                failures.dropLast(1).forEach(::addSuppressed)
+            }
         }
 
     /**
