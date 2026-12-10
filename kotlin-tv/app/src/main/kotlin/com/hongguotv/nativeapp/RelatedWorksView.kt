@@ -125,7 +125,7 @@ internal class RelatedWorksView(
                         id = View.generateViewId()
                         tag = work.series.id
                         isFocusable = true
-                        isFocusableInTouchMode = true
+                        isFocusableInTouchMode = false
                         contentDescription = work.series.title + "，" + work.label
                     }
                 val image =
