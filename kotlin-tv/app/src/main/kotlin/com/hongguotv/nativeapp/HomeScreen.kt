@@ -334,7 +334,7 @@ class HomeScreen(
                             id = View.generateViewId()
                             tag = key
                             isFocusable = true
-                            isFocusableInTouchMode = true
+                            isFocusableInTouchMode = false
                         }
                     // Rounded artwork: the cached surface shape doubles as the clip outline.
                     val poster =
@@ -460,7 +460,7 @@ class HomeScreen(
                     id = View.generateViewId()
                     tag = "home:more"
                     isFocusable = true
-                    isFocusableInTouchMode = true
+                    isFocusableInTouchMode = false
                     setPadding(dp(12), dp(12), dp(12), dp(12))
                     background = TvStyle.card(context, false, kind = FocusKind.ROW)
                     TvFocus.apply(this, FocusKind.ROW) { f ->
