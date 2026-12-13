@@ -35,7 +35,7 @@ internal class RelatedWorksView(
     private fun capsule(view: TextView) = view.apply {
         id = View.generateViewId()
         isFocusable = true
-        isFocusableInTouchMode = true
+        isFocusableInTouchMode = false
         gravity = Gravity.CENTER
         setPadding(dp(16), dp(8), dp(16), dp(8))
         background = TvStyle.card(context, false, kind = FocusKind.BUTTON)
@@ -125,7 +125,7 @@ internal class RelatedWorksView(
                         id = View.generateViewId()
                         tag = work.series.id
                         isFocusable = true
-                        isFocusableInTouchMode = true
+                        isFocusableInTouchMode = false
                         contentDescription = work.series.title + "，" + work.label
                     }
                 val image =
