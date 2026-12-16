@@ -174,7 +174,7 @@ class TvSocial(
     private fun button(text: String, action: () -> Unit) =
         label(text).apply {
             isFocusable = true
-            isFocusableInTouchMode = true
+            isFocusableInTouchMode = false
             minHeight = dp(48)
             // Dialog list row as a capsule (spec 5.6): row scale, onFocus text on the focus fill.
             focusText(this, FocusKind.ROW, FocusKind.BUTTON)
@@ -367,7 +367,7 @@ class TvSocial(
                 LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     isFocusable = true
-                    isFocusableInTouchMode = true
+                    isFocusableInTouchMode = false
                     setPadding(dp(12), dp(10), dp(12), dp(12))
                     contentDescription = "$author，$content"
                     // 12dp comment card; its texts switch to onFocus on the focus fill.
