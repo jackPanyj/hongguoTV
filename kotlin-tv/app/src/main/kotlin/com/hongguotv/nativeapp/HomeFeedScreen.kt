@@ -188,7 +188,7 @@ internal class HomeFeedScreen(
         label(value, 14f).apply {
             id = View.generateViewId()
             isFocusable = true
-            isFocusableInTouchMode = true
+            isFocusableInTouchMode = false
             isClickable = true
             gravity = Gravity.CENTER
             maxLines = 1
@@ -251,7 +251,7 @@ internal class HomeFeedScreen(
         val content = FrameLayout(activity).apply { clipChildren = false; clipToPadding = false }
         hero.addView(content, FrameLayout.LayoutParams(-1, -1))
         stage.isFocusable = true
-        stage.isFocusableInTouchMode = true
+        stage.isFocusableInTouchMode = false
         stage.isClickable = true
         stage.contentDescription = "左右换剧，确定暂停或继续，下键进入操作"
         // Transparent around the picture: a vertical drama shows the blurred cover at its sides.
